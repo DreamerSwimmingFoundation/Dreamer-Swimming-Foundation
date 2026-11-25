@@ -97,8 +97,11 @@ function download(name, blobOrUrl) {
 function printImage(dataUrl, title, size) {
   const w = window.open("", "_blank");
   if (!w) return toast("Allow pop-ups for this site to print.", "error");
-  w.document.write(`<title>${esc(title)}</title><style>@page{size:${size};margin:0}body{margin:0}img{width:100%;display:block}</style><img src="${dataUrl}" onload="print()">`);
+  w.document.write(`<title>${esc(title)}</title><style>@page{size:${size};margin:0}body{margin:0}img{width:100%;display:block}</style><img src="${dataUrl}" alt="">`);
   w.document.close();
+  const img = w.document.querySelector("img");
+  const go = () => { w.focus(); w.print(); };
+  if (img.complete) setTimeout(go, 100); else img.onload = go;
 }
 function toast(msg, kind = "ok") {
   let t = $("#toast");
@@ -138,7 +141,10 @@ const badge = (status) => {
 
 // ------------------------------------------------------------------ boot
 async function boot() {
+  // never run the portal inside someone else's frame (clickjacking)
+  if (window.top !== window.self) { try { window.top.location = window.location.href; } catch (e) { document.body.innerHTML = ""; } return; }
   if (!root) return;
+  if (KIND === "notices" && (!FBC.apiKey || !FBC.projectId || CFG.portalReady !== true)) return noticesPage(null);
   if (KIND === "magazine" && (!FBC.apiKey || !FBC.projectId || CFG.portalReady !== true)) return magazinePage(null);
   // The portal stays closed until the admin has published firestore.rules and set portalReady: true in config.js,
   // so no personal data is collected before the privacy rules are in place.
@@ -154,9 +160,17 @@ async function boot() {
     return;
   }
   const app = F.initializeApp({ apiKey: FBC.apiKey, projectId: FBC.projectId, authDomain: FBC.authDomain || FBC.projectId + ".firebaseapp.com" });
+  // Optional App Check (blocks scripts and bots that copy the API key). See README.
+  if (CFG.appCheckSiteKey) {
+    try {
+      const ac = await import(SDK + "firebase-app-check.js");
+      ac.initializeAppCheck(app, { provider: new ac.ReCaptchaV3Provider(CFG.appCheckSiteKey), isTokenAutoRefreshEnabled: true });
+    } catch (e) { console.warn("App Check not started", e); }
+  }
   db = F.getFirestore(app);
   if (KIND === "verify") return verifyPage();
   if (KIND === "magazine") return magazinePage(db);
+  if (KIND === "notices") return noticesPage(db);
   auth = F.getAuth(app);
   F.onAuthStateChanged(auth, async (u) => {
     user = u;
@@ -370,7 +384,7 @@ function payForm(purpose, fixedAmount, idPrefix = "p") {
       <div class="form-grid">
         ${purpose === "Admission fee" ? "" : `<div class="field"><label for="${idPrefix}_purpose">Payment for</label><select id="${idPrefix}_purpose">${opts(["Monthly fee", "Exam / certificate fee", "Competition fee", "Other"], "Monthly fee")}</select></div>
         <div class="field" id="${idPrefix}_monthWrap"><label for="${idPrefix}_month">Month</label><input id="${idPrefix}_month" type="month" value="${istDay().slice(0, 7)}"></div>`}
-        <div class="field"><label for="${idPrefix}_amount">Amount (₹) *</label><input id="${idPrefix}_amount" type="number" min="1" step="1" inputmode="numeric" ${fixedAmount ? `value="${fixedAmount}"${purpose === "Admission fee" ? " readonly" : ""}` : `placeholder="Amount confirmed by our team"`}></div>
+        <div class="field"><label for="${idPrefix}_amount">Amount (₹) *</label><input id="${idPrefix}_amount" type="number" min="1" step="1" inputmode="numeric" ${fixedAmount ? `value="${esc(fixedAmount)}"${purpose === "Admission fee" ? " readonly" : ""}` : `placeholder="Amount confirmed by our team"`}></div>
         <fieldset class="field full method"><legend>How did you pay? *</legend>
           <label><input type="radio" name="${idPrefix}_method" value="upi" ${upi ? "checked" : ""}> UPI</label>
           <label><input type="radio" name="${idPrefix}_method" value="cash" ${upi ? "" : "checked"}> Cash at the pool</label>
@@ -479,6 +493,7 @@ function dashboard() {
   const me = S.me;
   return `
     ${me.status === "inactive" ? `<p class="callout warn">Your membership is currently inactive. Contact the office to reactivate it.</p>` : ""}
+    ${me.dob && me.dob.slice(5) === istDay().slice(5) ? `<div class="bday" role="status"><span class="bday-cake" aria-hidden="true">🎂</span><div><b>Happy birthday, ${esc(String(me.name).split(/\s+/)[0])}!</b><p>Everyone at Dreamer Swimming Foundation wishes you a wonderful year in the water.</p></div><span class="confetti" aria-hidden="true">${"<i></i>".repeat(14)}</span></div>` : ""}
     <nav class="jump" aria-label="Sections"><a href="#d-today">Today</a><a href="#d-att">Attendance</a><a href="#d-notices">Notices</a><a href="#d-certs">Certificates</a><a href="#payments">Payments</a><a href="#d-profile">My profile</a><a href="#d-privacy">My data</a></nav>
     <section class="id-hero">
       <div class="id-person">${safePhoto(me.photo) ? `<img src="${safePhoto(me.photo)}" alt="" class="avatar-lg">` : ""}
@@ -487,11 +502,13 @@ function dashboard() {
         <div class="cta-row"><button class="btn btn-solid btn-sm" id="idDl" type="button">Download ID card</button><button class="btn btn-outline btn-sm" id="idPrint" type="button">Print</button></div></div>
     </section>
     <div class="portal-grid">
-      <section class="form-card" id="d-today"><h3>Today's check-in</h3><div id="todayBox"><p class="form-note">Loading…</p></div></section>
+      <section class="form-card" id="d-today"><h3>Today's check-in</h3><div id="todayBox"><p class="form-note">Loading…</p></div><div id="nextBatch" class="next-batch" hidden></div></section>
       <section class="form-card" id="d-notices"><h3>Notice board</h3><div id="noticeBox" class="mini-list"><p class="form-note">Loading…</p></div><a class="lane-link" href="notices.html">All notices <span aria-hidden="true">→</span></a></section>
     </div>
     <section class="form-card wide" id="d-att"><div class="sec-head"><h3>Attendance</h3><div class="cal-nav"><button type="button" class="btn btn-outline btn-sm" id="calPrev" aria-label="Previous month">‹</button><b id="calLabel"></b><button type="button" class="btn btn-outline btn-sm" id="calNext" aria-label="Next month">›</button></div></div>
-      <div class="att-wrap"><div id="calendar" class="calendar"></div><div><p class="att-stat"><b id="attCount">0</b> days this month</p><div id="attList" class="mini-list"></div></div></div></section>
+      <div class="streak-row" id="streakRow"></div>
+      <div class="att-wrap"><div id="calendar" class="calendar"></div><div><p class="att-stat"><b id="attCount">0</b> days this month</p><div id="attList" class="mini-list"></div></div></div>
+      <h4 class="mini-h">Badges</h4><div class="badges" id="badgeRow"></div></section>
     <div class="portal-grid">
       <section class="form-card" id="d-certs"><h3>Certificates</h3><div id="certBox" class="mini-list"><p class="form-note">Loading…</p></div></section>
       <section class="form-card" id="payments"><h3>Payments</h3><div id="myPayments" class="mini-list"><p class="form-note">Loading…</p></div>
@@ -541,6 +558,8 @@ async function wireDashboard() {
     $("#attList").innerHTML = list.length ? list.slice(0, 12).map((a) => `<div class="mini-row"><span>${fmtDate(a.day)}</span><span>${fmtTime(a.at)} ${badge(a.method)}</span></div>`).join("") : `<p class="form-note">No attendance this month.</p>`;
   };
   const shift = (k) => { const [y, m] = month.split("-").map(Number), d = new Date(Date.UTC(y, m - 1 + k, 1)); month = d.toISOString().slice(0, 7); draw(); };
+  renderStreaks(att);
+  if (me.status === "active") nextBatchBox(me.batch);
   $("#calPrev").onclick = () => shift(-1); $("#calNext").onclick = () => shift(1); draw();
 
   // notices
@@ -681,6 +700,61 @@ async function myDataPdf(me, att, pay, certs) {
   doc.save(`my-data-${me.studentId || "dsf"}.pdf`);
 }
 
+
+// ---------- streaks, badges and next-batch countdown
+const BADGES = [[1, "First splash", "Your first session"], [10, "Water friend", "10 sessions"], [25, "Lane regular", "25 sessions"],
+  [50, "Pool pro", "50 sessions"], [100, "Century swimmer", "100 sessions"]];
+const isOpenDay = (iso) => new Date(iso + "T12:00:00+05:30").getUTCDay() !== 1;          // closed on Mondays
+function prevOpenDay(iso) { let d = new Date(iso + "T12:00:00+05:30"); do { d = new Date(d.getTime() - 86400000); } while (d.getUTCDay() === 1); return istDay(d); }
+function renderStreaks(att) {
+  const days = new Set(att.map((a) => a.day)), sorted = [...days].sort();
+  let cur = 0, d = days.has(istDay()) ? istDay() : prevOpenDay(istDay());
+  while (days.has(d)) { cur++; d = prevOpenDay(d); }
+  let best = 0, run = 0, last = null;
+  sorted.forEach((x) => { run = last && prevOpenDay(x) === last ? run + 1 : 1; best = Math.max(best, run); last = x; });
+  $("#streakRow").innerHTML = `<div class="streak"><b>${cur}</b><span>day streak${cur ? " 🔥" : ""}</span></div><div class="streak"><b>${best}</b><span>best streak</span></div><div class="streak"><b>${days.size}</b><span>sessions in total</span></div>`;
+  $("#badgeRow").innerHTML = BADGES.map(([n, name, sub]) => `<div class="medal${days.size >= n ? " won" : ""}" title="${esc(sub)}"><span class="medal-disc" aria-hidden="true">${n}</span><b>${esc(name)}</b><small>${days.size >= n ? "Earned" : `${n - days.size} to go`}</small></div>`).join("");
+}
+function batchMinutes(b) {
+  const m = /(\d+):(\d+) (AM|PM)/.exec(b || ""); if (!m) return null;
+  return ((+m[1] % 12) + (m[3] === "PM" ? 12 : 0)) * 60 + (+m[2]);
+}
+function nextBatchBox(batch) {
+  const box = $("#nextBatch"), start = batchMinutes(batch); if (start == null || !box) return;
+  const morning = /^Morning/.test(batch);
+  const runs = (dow) => dow !== 1 && (dow !== 0 || morning);                               // Sunday: morning batches only
+  const tick = () => {
+    const now = new Date(), p = {};
+    new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(now).forEach((x) => (p[x.type] = x.value));
+    const dow = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(p.weekday), mins = +p.hour * 60 + +p.minute;
+    let text;
+    if (runs(dow) && mins >= start && mins < start + 40) text = `<b>In the pool now</b> · ${esc(batch)} batch until ${fmtClock(start + 40)}`;
+    else {
+      let k = 0; while (!(runs((dow + k) % 7) && (k > 0 || mins < start))) k++;
+      const when = k === 0 ? "Today" : k === 1 ? "Tomorrow" : ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][(dow + k) % 7];
+      const left = k * 1440 + start - mins;
+      text = `<span class="nb-label">Next batch</span><b>${when}, ${fmtClock(start)}</b><span>Report by ${fmtClock(start - 10)}${left <= 720 ? ` · in ${left >= 60 ? Math.floor(left / 60) + " h " : ""}${left % 60} min` : ""}</span>`;
+    }
+    box.innerHTML = text; box.hidden = false;
+  };
+  tick(); clearInterval(nextBatchBox._t); nextBatchBox._t = setInterval(tick, 30000);
+}
+function fmtClock(m) { m = ((m % 1440) + 1440) % 1440; const h = Math.floor(m / 60), mm = m % 60; return `${h % 12 || 12}:${pad(mm, 2)} ${h >= 12 ? "PM" : "AM"}`; }
+
+// ---------- public Notice Board (notices.html)
+async function noticesPage(dbOrNull) {
+  const list = $("#noticeList") || root;
+  let items = [];
+  if (dbOrNull) {
+    try {
+      const s = await F.getDocs(F.query(F.collection(db, "notices"), F.orderBy("createdAt", "desc"), F.limit(50)));
+      items = s.docs.map((d) => d.data()).map((n) => ({ title: n.title, text: n.text, important: n.important, date: fmtDate(n.createdAt) }));
+    } catch (e) { list.innerHTML = `<p class="form-note">Notices could not be loaded. Check your connection and reload the page.</p>`; return; }
+  } else items = window.NOTICES || [];
+  if (!items.length) { list.innerHTML = `<p class="form-note">No notices right now. Please check back later.</p>`; return; }
+  list.innerHTML = items.map((n) => `<article class="notice-card${n.important ? " important" : ""}"><span class="notice-date">${esc(n.date || "")}${n.important ? " · Important" : ""}</span><h3>${esc(n.title)}</h3><p>${esc(n.text)}</p></article>`).join("");
+}
+
 // ---------- ID card + certificate drawing
 function rr(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
 function fitText(g, text, maxW, size, weight, family) {
@@ -796,11 +870,11 @@ async function attendPage() {
 // =====================================================================
 function verifyPage() {
   const q = new URLSearchParams(location.search).get("c") || "";
-  root.innerHTML = `<form class="form-card" id="vForm" novalidate><div class="form-grid"><div class="field full"><label for="v_no">Certificate number</label><input id="v_no" placeholder="DSF-C-2026-0001" value="${esc(q)}" autocomplete="off"></div></div>
+  root.innerHTML = `<form class="form-card" id="vForm" novalidate><div class="form-grid"><div class="field full"><label for="v_no">Certificate number</label><input id="v_no" placeholder="DSF-C-2026-0001-7KQ2MX" value="${esc(q)}" autocomplete="off" autocapitalize="characters"></div></div>
     <div class="cta-row"><button class="btn btn-solid" type="submit">Verify</button></div></form><div id="vOut" aria-live="polite"></div>`;
   const run = async () => {
     const no = $("#v_no").value.trim().toUpperCase(), out = $("#vOut");
-    if (!/^DSF-C-\d{4}-\d{4,}$/.test(no)) { out.innerHTML = `<p class="callout bad">Enter a certificate number like DSF-C-2026-0001.</p>`; return; }
+    if (!/^DSF-C-\d{4}-\d{4,}(-[A-Z0-9]{6})?$/.test(no)) { out.innerHTML = `<p class="callout bad">Enter the full certificate number, like DSF-C-2026-0001-7KQ2MX.</p>`; return; }
     out.innerHTML = `<p class="form-note">Checking…</p>`;
     try {
       const s = await F.getDoc(F.doc(db, "cert_public", no));
@@ -867,10 +941,38 @@ async function tOverview(p) {
       <button type="button" class="stat" data-go="attendance"><b>${att.size}</b><span>Checked in today</span></button>
     </div>
     ${del.length ? `<section class="form-card wide"><h3>Data deletion requests</h3><p class="form-note">Within 30 days, delete these records in the Firebase console (Firestore → students, roster, attendance, payments, certificates), as the Privacy policy promises.</p>${del.map((s) => `<div class="mini-row"><span><b>${esc(s.name)}</b><small>${esc(s.studentId || "Applicant")} · requested ${fmtDate(s.deleteRequestedAt)}</small></span><button type="button" class="btn btn-outline btn-sm" data-open="${s.id}">Open</button></div>`).join("")}</section>` : ""}
-    <div class="cta-row"><button type="button" class="btn btn-coral" id="ovKiosk">Open check-in QR</button></div>`;
+    <div class="cta-row"><button type="button" class="btn btn-coral" id="ovKiosk">Open check-in QR</button></div>
+    <section class="form-card wide"><div class="sec-head"><h3>Attendance, last 30 days</h3><span class="form-note" id="chartSum"></span></div><div id="attChart" class="chart"><p class="form-note">Loading…</p></div></section>
+    <section class="form-card wide"><h3>Today by batch</h3><div class="batch-bars">${batchBars(att.docs.map((d) => d.data()))}</div></section>`;
+  attendanceChart();
   $$("[data-go]", p).forEach((b) => (b.onclick = () => showTab(b.dataset.go)));
   $$("[data-open]", p).forEach((b) => (b.onclick = () => openStudent(b.dataset.open)));
   $("#ovKiosk").onclick = openKiosk;
+}
+
+
+function batchBars(rows) {
+  const by = {}; rows.forEach((r) => { const k = r.batch || "No batch"; by[k] = (by[k] || 0) + 1; });
+  const keys = BATCHES.filter((b) => by[b]).concat(Object.keys(by).filter((k) => !BATCHES.includes(k)));
+  if (!keys.length) return `<p class="empty">No one has checked in yet today.</p>`;
+  const max = Math.max(...keys.map((k) => by[k]));
+  return keys.map((k) => `<div class="bb-row"><span>${esc(k)}</span><span class="bb-track"><span class="bb-fill" style="width:${Math.round((by[k] / max) * 100)}%"></span></span><b>${by[k]}</b></div>`).join("");
+}
+async function attendanceChart() {
+  const box = $("#attChart"); if (!box) return;
+  const days = []; for (let i = 29; i >= 0; i--) days.push(istDay(new Date(Date.now() - i * 86400000)));
+  let rows = [];
+  try { rows = (await F.getDocs(F.query(F.collection(db, "attendance"), F.where("day", ">=", days[0])))).docs.map((d) => d.data()); }
+  catch (e) { box.innerHTML = `<p class="form-note">${esc(errText(e))}</p>`; return; }
+  const count = {}; rows.forEach((r) => (count[r.day] = (count[r.day] || 0) + 1));
+  const max = Math.max(1, ...days.map((d) => count[d] || 0)), W = 600, H = 160, bw = W / days.length;
+  const bars = days.map((d, i) => {
+    const v = count[d] || 0, h = Math.round((v / max) * (H - 24)), closed = !isOpenDay(d);
+    return `<g><title>${esc(fmtDate(d))}: ${v} present${closed ? " (closed)" : ""}</title><rect x="${(i * bw + 2).toFixed(1)}" y="${H - 18 - h}" width="${(bw - 4).toFixed(1)}" height="${Math.max(h, v ? 2 : 0)}" rx="3" class="${d === istDay() ? "bar today" : "bar"}"></rect>${closed ? `<rect x="${(i * bw + 2).toFixed(1)}" y="${H - 20}" width="${(bw - 4).toFixed(1)}" height="2" class="closed"></rect>` : ""}${i % 5 === 4 || i === 29 ? `<text x="${(i * bw + bw / 2).toFixed(1)}" y="${H - 4}" text-anchor="middle">${+d.slice(8)}</text>` : ""}</g>`;
+  }).join("");
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Daily attendance for the last 30 days">${bars}</svg>`;
+  const open = days.filter(isOpenDay).length;
+  $("#chartSum").textContent = `${rows.length} check-ins · ${Math.round(rows.length / Math.max(open, 1))} per open day`;
 }
 
 // ---------- applications
@@ -1140,7 +1242,9 @@ async function tCertificates(p) {
     try {
       const no = await busy(f.querySelector("[type=submit]"), "Issuing…", () => F.runTransaction(db, async (tx) => {
         const cRef = F.doc(db, "meta", "counters"), c = await tx.get(cRef), y = issuedOn.slice(0, 4);
-        const n = ((c.exists() && c.data()["c" + y]) || 0) + 1, id = `DSF-C-${y}-${pad(n)}`;
+        // random suffix so certificate numbers can't be guessed on the public verification page
+        const rnd = Array.from(crypto.getRandomValues(new Uint8Array(6)), (v) => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[v % 32]).join("");
+        const n = ((c.exists() && c.data()["c" + y]) || 0) + 1, id = `DSF-C-${y}-${pad(n)}-${rnd}`;
         tx.set(cRef, { ["c" + y]: n }, { merge: true });
         tx.set(F.doc(db, "certificates", id), { uid: s.id, name: s.name, studentId: s.studentId, kind, heading: K.heading, title, issuedOn, status: "valid", issuedBy: user.email, createdAt: F.serverTimestamp() });
         tx.set(F.doc(db, "cert_public", id), { name: s.name, heading: K.heading, title, issuedOn, status: "valid" });

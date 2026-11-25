@@ -79,6 +79,29 @@ Check these in order:
 - Students can download all their data or request deletion. Administrators see deletion requests on the Overview tab.
 - Privacy policy: `privacy.html`.
 
+## Security notes
+- **No secret keys in this repository.** The Firebase `apiKey` in `config.js` is a public identifier that every
+  Firebase website ships to the browser. The data is protected by `firestore.rules`, not by hiding the key.
+  Keep the key's **website restrictions** (step 10) so other sites can't use it.
+- **Old BDSF key in git history:** an earlier `config.js` contained the BDSF project's key (`AIzaSyClx…`).
+  It is public in this repo's history. In the **BDSF** Google Cloud project, restrict that key to the BDSF
+  app's own domains or packages (APIs & Services → Credentials), and make sure BDSF's Firestore rules are strict.
+- **Never commit** service-account JSON files, private keys, payment-gateway secrets or passwords. This site needs none.
+- Every page carries a Content-Security-Policy that only allows scripts from this site, Google/Firebase and cdnjs,
+  and the portal refuses to run inside another site's frame.
+- Certificate numbers end in a random code (e.g. `DSF-C-2026-0003-7KQ2MX`), so the public verification
+  page can't be used to list students by guessing numbers.
+
+### Optional: App Check (blocks bots and copied API keys)
+1. Create a **reCAPTCHA v3** key at https://www.google.com/recaptcha/admin for `raja2025-tech.github.io`.
+2. Firebase console → **App Check** → your web app → reCAPTCHA v3 → paste the **secret key** there (it stays in Firebase).
+3. Put only the **site key** in `config.js`: `appCheckSiteKey: "6Lc…",`
+4. Wait a day, check App Check → Metrics shows "verified" requests, then click **Enforce** for Cloud Firestore and Authentication.
+
+## Installable app
+The site can be installed on phones ("Add to Home screen" / "Install app"). It opens on the Student portal.
+Public pages work offline from the last visit. Student data is never stored offline.
+
 ## Limits
 - Payments are verified by staff against your bank or UPI app; the site doesn't confirm UPI payments automatically
   (that needs a payment gateway and a server).

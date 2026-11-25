@@ -50,53 +50,6 @@ function openWhatsApp(text) {
   window.location.href = "https://wa.me/" + (DSF.whatsapp || "918777292030") + "?text=" + encodeURIComponent(text);
 }
 
-// ---------- Firebase (REST, no SDK needed) ----------
-var FB = DSF.firebase || {};
-var FB_ON = !!(FB.apiKey && FB.projectId);
-var FS_BASE = "https://firestore.googleapis.com/v1/projects/" + FB.projectId + "/databases/(default)/documents";
-function fsNotices() {
-  return fetch(FS_BASE + "/notices?pageSize=50&orderBy=" + encodeURIComponent("createdAt desc") + "&key=" + FB.apiKey)
-    .then(function (r) { if (!r.ok) throw new Error("load " + r.status); return r.json(); })
-    .then(function (j) {
-      return (j.documents || []).map(function (d) {
-        var f = d.fields || {};
-        return {
-          id: d.name.split("/").pop(),
-          title: (f.title || {}).stringValue || "",
-          text: (f.text || {}).stringValue || "",
-          important: !!(f.important || {}).booleanValue,
-          date: fmtDate((f.createdAt || {}).timestampValue)
-        };
-      });
-    });
-}
-function fmtDate(ts) {
-  if (!ts) return "";
-  var d = new Date(ts); if (isNaN(d)) return "";
-  return d.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
-}
-function noticeCard(n) {
-  var a = document.createElement("article");
-  a.className = "notice-card" + (n.important ? " important" : "");
-  var d = document.createElement("span"); d.className = "notice-date"; d.textContent = n.date || "";
-  var h = document.createElement("h3"); h.textContent = n.title;
-  var p = document.createElement("p"); p.textContent = n.text;
-  a.append(d, h, p); return a;
-}
-
-// ---------- Notice Board ----------
-(function () {
-  var list = $id("noticeList"); if (!list) return;
-  function render(items, emptyMsg) {
-    list.innerHTML = "";
-    if (!items.length) { var p = document.createElement("p"); p.className = "form-note"; p.textContent = emptyMsg; list.appendChild(p); return; }
-    items.forEach(function (n) { list.appendChild(noticeCard(n)); });
-  }
-  if (!FB_ON) return render(window.NOTICES || [], "No notices right now.");
-  fsNotices().then(function (items) { render(items, "No notices right now. Please check back later."); })
-    .catch(function () { render([], "Notices could not be loaded. Please check your connection and reload the page."); });
-})();
-
 // ---------- Admission page: carry a chosen program through to the portal ----------
 (function () {
   var cta = $id("applyCta"); if (!cta) return;
@@ -2551,3 +2504,8 @@ var qrcode = function() {
 }(function () {
     return qrcode;
 }));
+
+// ===== Installable app: offline-friendly service worker (network first, so updates show immediately) =====
+if ("serviceWorker" in navigator && window.isSecureContext) {
+  window.addEventListener("load", function () { navigator.serviceWorker.register("sw.js").catch(function () {}); });
+}
