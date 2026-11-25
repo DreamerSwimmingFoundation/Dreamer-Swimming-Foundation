@@ -70,6 +70,16 @@ Check these in order:
   - `create /attendance/<uid>_<date>` with a wrong `code`
 - Then delete the test student from admin.html → Students → open → Delete all data.
 
+## Daily use: payments and attendance
+
+**UPI payments.** Students enter the 12-digit UTR (Google Pay "UPI transaction ID", PhonePe "UTR", Paytm "UPI Ref No") and can attach a screenshot. Each UPI payment is stored under its UTR, so the same UTR can never be submitted twice. In **Staff portal → Payments**, paste your bank's credit SMS or statement lines into *Match with your bank statement*: every matching payment is highlighted and can be verified in one click. You can also search by name or UTR, tick several payments and use *Verify selected*. An *Expected ₹…* badge warns when an amount differs from the fee in Settings.
+
+**Attendance.** Only the Staff portal shows the check-in QR (Attendance → *Show check-in QR*; it changes every 30 seconds). Students open their Student portal and tap **Scan QR to mark present**; the camera opens inside the portal, and the check-in only counts at the pool. Students see a full history (date, day, time, batch, arrival, method). Staff see each day's list and, under *Student attendance history*, every session of any student with CSV export.
+
+**Separate logins.** A staff Gmail can't sign in to the Student portal and a student can't sign in to the Staff portal. After signing in, the website hides the other portal's login links on that device.
+
+**After updating the website, re-publish `firestore.rules`** (Firebase console → Firestore Database → Rules → paste → Publish). The new rules enforce the 12-digit UTR, one payment per UTR, and the optional screenshot.
+
 ## How privacy is protected
 - Students see only their own record. Administrators see student records. Trainers see only a
   roster (name, ID, program, batch) and attendance, never addresses, birthdays, phones, photos or payments.
@@ -101,6 +111,10 @@ Check these in order:
 ## Installable app
 The site can be installed on phones ("Add to Home screen" / "Install app"). It opens on the Student portal.
 Public pages work offline from the last visit. Student data is never stored offline.
+
+## Third-party code
+
+`vendor/jsQR.js` — jsQR 1.4.0 by Cosmo Wolfe, Apache License 2.0 (QR scanning on phones without a built-in barcode reader).
 
 ## Limits
 - Payments are verified by staff against your bank or UPI app; the site doesn't confirm UPI payments automatically

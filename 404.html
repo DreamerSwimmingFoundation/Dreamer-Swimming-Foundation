@@ -45,11 +45,12 @@
       <a href="index.html#faq">FAQ</a>
       <a href="notices.html">Notices</a>
       <a href="magazine.html">Magazine</a>
-      <a href="fees.html">Pay Fees</a>
+      <a href="index.html#visit">Contact</a>
     </nav>
     <div class="nav-cta">
-      <a class="btn btn-ghost" href="student.html">Student login</a>
-      <a class="btn btn-solid" href="admission.html">Apply now</a>
+      <a class="btn btn-ghost" href="student.html" data-login="student">Student login</a>
+      <a class="btn btn-ghost" href="admin.html" data-login="staff" hidden>Staff portal</a>
+      <a class="btn btn-solid" href="admission.html" data-hide-for="staff">Apply now</a>
     </div>
     <button class="nav-toggle" id="navToggle" aria-expanded="false" aria-controls="mobileMenu" aria-label="Open menu"><span></span><span></span><span></span></button>
   </div>
@@ -60,9 +61,10 @@
       <a href="index.html#faq">FAQ</a>
       <a href="notices.html">Notices</a>
       <a href="magazine.html">Magazine</a>
-      <a href="fees.html">Pay Fees</a>
-    <a class="btn btn-solid" href="admission.html">Apply now</a>
-    <a class="btn btn-outline" href="student.html">Student login</a>
+      <a href="index.html#visit">Contact</a>
+    <a class="btn btn-solid" href="admission.html" data-hide-for="staff">Apply now</a>
+    <a class="btn btn-outline" href="student.html" data-login="student">Student login</a>
+    <a class="btn btn-outline" href="admin.html" data-login="staff" hidden>Staff portal</a>
   </div>
 </header>
 
@@ -92,7 +94,7 @@
       <p class="footer-tag">Barasat's swimming institute for every age and comfort level. Safety first, always.</p>
       <div class="footer-cta">
         <a class="btn btn-coral btn-sm" href="admission.html">Apply now</a>
-        <a class="btn btn-glass btn-sm" href="student.html">Student login</a>
+        <a class="btn btn-glass btn-sm" href="student.html" data-login="student">Student login</a>
       </div>
     </div>
     <nav class="footer-col" aria-label="Explore">
@@ -106,7 +108,7 @@
     <nav class="footer-col" aria-label="Students">
       <h2>Students</h2>
       <a href="admission.html">Admission</a>
-      <a href="student.html">Student portal</a>
+      <a href="student.html" data-login="student">Student portal</a>
       <a href="fees.html">Pay fees</a>
       <a href="notices.html">Notice board</a>
       <a href="verify.html">Verify a certificate</a>
@@ -116,13 +118,13 @@
       <a href="tel:+918777292030">+91 87772 92030</a>
       <a class="footer-phone-alt" href="tel:+919432840524">+91 94328 40524</a>
       <a href="https://wa.me/918777292030?text=Hi%20Dreamer%20Swimming%20Foundation%2C%20I%27d%20like%20to%20know%20more%20about%20your%20programs." target="_blank" rel="noopener">WhatsApp us</a>
-      <a href="https://www.google.com/maps/place/Dreamer+Swimming+Foundation,+Barrackpore+-+Barasat+Rd,+Singha+Garh+Nabapally,+Sarojinipally,+Chkravartipara,+Barasat,+Kolkata,+West+Bengal+700126/@22.7258249,88.476228,15z/data=!4m6!3m5!1s0x39f898a6d2b04e33:0xab84228f4e79c736!8m2!3d22.7258249!4d88.476228!16s%2Fg%2F11g8vmr0lm" target="_blank" rel="noopener">Get directions</a>
-      <p>Barrackpore – Barasat Rd, Barasat,<br>Kolkata, West Bengal 700126</p>
+      <a href="https://maps.app.goo.gl/32pV247XxzBk8F5F8" target="_blank" rel="noopener">Get directions</a>
+      <p>Barrackpore - Barasat Rd, Singha Garh Nabapally, Sarojinipally, Chkravartipara, Nabapally, Barasat, Kolkata, West Bengal 700126</p>
     </div>
   </div>
   <div class="container footer-bottom">
     <p>© <span id="year"></span> Dreamer Swimming Foundation · <a href="privacy.html">Privacy policy</a></p>
-    <a class="staff-login" href="admin.html"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5Zm-3 8V7a3 3 0 0 1 6 0v3H9Z"/></svg>Staff login</a>
+    <a class="staff-login" href="admin.html" data-login="staff"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5Zm-3 8V7a3 3 0 0 1 6 0v3H9Z"/></svg>Staff login</a>
   </div>
 </footer>
 

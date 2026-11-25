@@ -162,17 +162,6 @@ p{ margin:0; }
     radial-gradient(ellipse 120% 65% at 50% -8%, #0E5670 0%, #0A415A 28%, #073246 46%, #04222E 72%, #021620 100%);
 }
 .hero-bg{ position:absolute; inset:0; z-index:0; }
-.caustics{
-  width:112%; height:112%; max-width:none; position:absolute; top:-6%; left:-6%;
-  opacity:0.9; mix-blend-mode:screen;
-  animation:causticDrift 46s ease-in-out infinite alternate;
-  transform-origin:50% 40%;
-}
-@keyframes causticDrift{
-  0%{ transform:scale(1.05) translate(0%, 0%) rotate(0deg); }
-  50%{ transform:scale(1.14) translate(-2%, 1.5%) rotate(1deg); }
-  100%{ transform:scale(1.08) translate(2%, -1.5%) rotate(-0.8deg); }
-}
 .hero-vignette{
   position:absolute; inset:0;
   background:
@@ -521,16 +510,30 @@ button.btn:disabled{ opacity:0.6; cursor:default; transform:none; }
 /* ============================================
    v4: WebGL pool water in the hero
    ============================================ */
-.water{ position:absolute; inset:0; width:100%; height:100%; display:none; }
-.has-water .water{ display:block; }
-.has-water .caustics{ display:none; }
-.has-water .hero-vignette{
+.water{ position:absolute; inset:0; width:100%; height:100%; display:block; opacity:0; transition:opacity 1.4s ease; }
+.water.ready{ opacity:1; }
+/* the same overlay with and without WebGL, so nothing jumps when the water fades in */
+.hero .hero-vignette{
   background:
     linear-gradient(180deg, rgba(4,34,46,0.50) 0%, rgba(4,34,46,0.12) 22%, rgba(4,34,46,0.30) 55%, rgba(4,34,46,0.86) 100%),
     linear-gradient(90deg, rgba(4,34,46,0.55) 0%, rgba(4,34,46,0.20) 60%, rgba(4,34,46,0) 100%);
 }
-.has-water .hero-title, .has-water .hero-sub{ text-shadow:0 2px 18px rgba(2,22,32,0.55); }
-.has-water .stat-card{ background:rgba(4,34,46,0.42); }
+.hero-title, .hero-sub{ text-shadow:0 2px 18px rgba(2,22,32,0.55); }
+.hero .stat-card{ background:rgba(4,34,46,0.42); }
+/* staged hero entrance — pure CSS, runs while the page is still loading */
+@keyframes heroIn{ from{ opacity:0; transform:translateY(18px); } to{ opacity:1; transform:none; } }
+.hero-content > *, .stat-strip .stat-card{ animation:heroIn .8s cubic-bezier(.2,.7,.2,1) both; }
+.hero-content > .eyebrow{ animation-delay:.05s; }
+.hero-content > .hero-title{ animation-delay:.15s; }
+.hero-content > .hero-sub{ animation-delay:.3s; }
+.hero-content > .hero-actions{ animation-delay:.42s; }
+.stat-strip .stat-card:nth-child(1){ animation-delay:.55s; }
+.stat-strip .stat-card:nth-child(2){ animation-delay:.63s; }
+.stat-strip .stat-card:nth-child(3){ animation-delay:.71s; }
+@media (prefers-reduced-motion: reduce){
+  .hero-content > *, .stat-strip .stat-card{ animation:none; }
+  .water{ transition:none; }
+}
 .form-note{ color:rgba(6,34,43,0.62); }
 
 /* v4: comfortable tap targets on touch screens */
@@ -990,4 +993,46 @@ fieldset.method label{ justify-content:flex-start; }
   .badges{ grid-template-columns:repeat(3,1fr); }
   .streak b{ font-size:1.4rem; }
   .bb-row{ grid-template-columns:110px 1fr 30px; font-size:0.82rem; }
+}
+
+/* ============================================
+   v10: UPI checks, QR scanner, attendance history
+   ============================================ */
+.utr-help{ grid-column:1/-1; font-size:.9rem; }
+.utr-help summary{ cursor:pointer; color:var(--deep, #0A415A); font-weight:600; padding:6px 0; }
+.shot-prev{ margin-top:8px; max-height:160px; border-radius:10px; border:1px solid rgba(6,34,43,.12); }
+.pay-card{ display:flex; align-items:center; gap:12px; flex-wrap:wrap; padding:12px 0; border-bottom:1px solid rgba(6,34,43,.08); }
+.pay-card .pay-main{ flex:1 1 260px; display:flex; flex-direction:column; gap:3px; min-width:0; }
+.pay-card .pay-utr{ display:flex; gap:6px; align-items:center; flex-wrap:wrap; font-size:.9rem; }
+.pay-card code{ font-size:.92rem; letter-spacing:.04em; }
+.pay-card.matched{ background:rgba(61,220,132,.08); border-radius:10px; padding-left:8px; padding-right:8px; }
+.pay-sel{ width:20px; height:20px; accent-color:#0A415A; }
+.shot-thumb{ border:0; padding:0; background:none; cursor:zoom-in; }
+.shot-thumb img{ width:48px; height:48px; object-fit:cover; border-radius:8px; border:1px solid rgba(6,34,43,.12); }
+.shot-full{ max-width:100%; max-height:70vh; border-radius:12px; display:block; margin:0 auto; }
+.btn-link{ background:none; border:0; color:#0A6E8A; font-weight:600; cursor:pointer; padding:4px; }
+.bank-match{ margin:6px 0 14px; padding:12px 14px; border-radius:12px; background:rgba(10,65,90,.05); }
+.bank-match summary{ cursor:pointer; font-weight:700; }
+.bank-match textarea{ width:100%; margin:8px 0; font:inherit; padding:10px; border-radius:10px; border:1px solid rgba(6,34,43,.18); }
+.att-table td small.by{ display:block; opacity:.65; font-size:.75rem; }
+.mini-h{ margin:18px 0 6px; }
+.scanner .scan-frame{ position:relative; width:min(78vw, 340px); aspect-ratio:1; margin:14px auto; border-radius:18px; overflow:hidden; background:#000; }
+.scanner video{ width:100%; height:100%; object-fit:cover; display:block; }
+.scan-corners{ position:absolute; inset:14%; border-radius:14px; box-shadow:0 0 0 999px rgba(0,0,0,.35); outline:3px solid rgba(255,255,255,.85); }
+.scan-line{ position:absolute; left:14%; right:14%; top:14%; height:2px; background:#3DDC84; box-shadow:0 0 12px #3DDC84; animation:scanMove 2.2s ease-in-out infinite alternate; }
+@keyframes scanMove{ to{ top:86%; } }
+@media (prefers-reduced-motion: reduce){ .scan-line{ animation:none; top:50%; } }
+/* history tables scroll inside their card instead of widening the page */
+.att-wrap > *, .form-card, .pay-card .pay-main{ min-width:0; }
+#attList .table-wrap, #hOut .table-wrap, .dlg .table-wrap{ max-width:100%; overflow-x:auto; -webkit-overflow-scrolling:touch; }
+.att-table{ font-size:.9rem; }
+.att-table td, .att-table th{ white-space:nowrap; }
+@media (max-width:600px){
+  .att-table thead{ display:none; }
+  .att-table, .att-table tbody, .att-table tr, .att-table td{ display:block; width:100%; }
+  .att-table tr{ padding:10px 0; border-bottom:1px solid rgba(6,34,43,.1); display:grid; grid-template-columns:1fr 1fr; gap:4px 12px; }
+  .att-table td{ padding:0; border:0; white-space:normal; font-size:.88rem; }
+  .att-table td::before{ content:attr(data-l); display:block; font-size:.68rem; text-transform:uppercase; letter-spacing:.06em; opacity:.55; }
+  .att-table td[data-l="Date"]{ grid-column:1/-1; font-size:1rem; }
+  .att-table td[data-l="Date"]::before{ display:none; }
 }

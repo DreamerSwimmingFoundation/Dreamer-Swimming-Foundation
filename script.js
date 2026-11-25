@@ -127,8 +127,24 @@ function openWhatsApp(text) {
   $id("finderReset").addEventListener("click", function () { pick(goalQ, null); pick(levelQ, null); levelQ.hidden = true; res.hidden = true; goalQ.querySelector(".chip").focus(); });
 })();
 
+// ---------- login links: staff never see Student login, students never see Staff login ----------
+(function () {
+  var role = null;
+  try { role = localStorage.getItem("dsf_role"); } catch (e) { /* private mode */ }
+  if (role !== "staff" && role !== "student") return;
+  var hideSel = role === "staff" ? '[data-login="student"],[data-hide-for="staff"]' : '[data-login="staff"]';
+  document.querySelectorAll(hideSel).forEach(function (el) { el.hidden = true; el.setAttribute("aria-hidden", "true"); el.style.display = "none"; });
+  if (role === "staff") document.querySelectorAll('[data-login="staff"]').forEach(function (el) { el.hidden = false; el.style.display = ""; });
+  else document.querySelectorAll('.nav-cta [data-login="student"], .mobile-menu [data-login="student"]').forEach(function (el) { el.textContent = "My account"; });
+})();
+
 // ---------- Home: swimming-pool water (WebGL) ----------
 (function () {
+  var cv0 = $id("water"); if (!cv0) return;
+  function later(fn) { if (window.requestIdleCallback) requestIdleCallback(fn, { timeout: 700 }); else setTimeout(fn, 120); }
+  if (document.readyState === "complete") later(initWater); else window.addEventListener("load", function () { later(initWater); });
+})();
+function initWater() {
   var cv = $id("water"); if (!cv) return;
   var hero = cv.closest(".hero"), gl = null;
   try { gl = cv.getContext("webgl", { antialias: false, alpha: false, powerPreference: "low-power" }); } catch (e) {}
@@ -200,11 +216,13 @@ function openWhatsApp(text) {
   }
   function start() { if (!raf && !still) { prev = 0; raf = requestAnimationFrame(frame); } }
   size(); draw(still ? 12 : 0); start();
+  // reveal the canvas only once a real frame is on it
+  requestAnimationFrame(function () { requestAnimationFrame(function () { cv.classList.add("ready"); }); });
   window.addEventListener("resize", function () { size(); if (still) draw(12); });
   document.addEventListener("visibilitychange", start);
   if ("IntersectionObserver" in window) new IntersectionObserver(function (e) { visible = e[0].isIntersecting; start(); }).observe(hero);
-  cv.addEventListener("webglcontextlost", function (e) { e.preventDefault(); hero.classList.remove("has-water"); visible = false; });
-})();
+  cv.addEventListener("webglcontextlost", function (e) { e.preventDefault(); cv.classList.remove("ready"); hero.classList.remove("has-water"); visible = false; });
+}
 
 // ===== QR code library (qrcode-generator 2.0.4, MIT licence, Kazuhiko Arase) =====
 //---------------------------------------------------------------------

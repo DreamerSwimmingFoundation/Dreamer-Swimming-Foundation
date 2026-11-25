@@ -29,6 +29,8 @@ const CERT_KINDS = {
 
 let F = {};          // Firebase functions
 let auth, db, user;
+let blockedMsg = "";   // shown on the sign-in screen after a wrong-portal sign-in
+const setRole = (r) => { try { if (r) localStorage.setItem("dsf_role", r); else localStorage.removeItem("dsf_role"); } catch (e) { /* private mode */ } };
 
 // ------------------------------------------------------------------ helpers
 const esc = (v) => String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -200,12 +202,14 @@ function signInView() {
     <div class="form-card signin-card">
       <h3>${esc(t[0])}</h3>
       <p class="form-note">${esc(t[1])}</p>
+      ${blockedMsg ? `<p class="callout bad" role="alert">${blockedMsg}</p>` : ""}
       ${inApp ? `<p class="callout warn">You seem to be inside an app's built-in browser. Google sign-in may not work here. Open this page in Chrome or Safari.</p>` : ""}
       <button type="button" class="gbtn" id="gSignIn">${G_LOGO}<span>Continue with Google</span></button>
       <p class="form-note small">We only use your Google name and email to sign you in. See our <a href="privacy.html">Privacy policy</a>.</p>
     </div>`;
   $("#gSignIn").onclick = async (ev) => {
     const p = new F.GoogleAuthProvider(); p.setCustomParameters({ prompt: "select_account" });
+    blockedMsg = "";
     try { await busy(ev.currentTarget, "Opening Google…", () => F.signInWithPopup(auth, p)); }
     catch (e) { formError($(".signin-card"), errText(e)); }
   };
@@ -221,7 +225,7 @@ function accountBar(extra = "", name = null, isNew = false) {
     <span class="acc-actions">${extra}<button type="button" class="btn btn-outline btn-sm" data-signout>Sign out</button></span></div>`;
 }
 function wireSignOut() {
-  $$("[data-signout]").forEach((b) => (b.onclick = async () => { try { sessionStorage.removeItem("dsf_welcomed_" + user.uid); } catch (e) { /* ignore */ } await F.signOut(auth); if (location.search.includes("from=staff")) history.replaceState(null, "", location.pathname); }));
+  $$("[data-signout]").forEach((b) => (b.onclick = async () => { try { sessionStorage.removeItem("dsf_welcomed_" + user.uid); } catch (e) { /* ignore */ } setRole(null); await F.signOut(auth); if (location.search.includes("from=staff")) history.replaceState(null, "", location.pathname); }));
 }
 
 async function getStaff() {
@@ -254,7 +258,12 @@ async function studentPortal() {
   root.innerHTML = `<p class="form-note">Loading your account…</p>`;
   // One login, two dashboards: staff accounts always go to the staff dashboard
   const staff = await getStaff();
-  if (staff) { root.innerHTML = `<p class="form-note">Signed in as staff. Opening the Staff portal…</p>`; location.replace("admin.html"); return; }
+  if (staff) {
+    // staff accounts can't use the Student portal
+    blockedMsg = `${esc(user.email)} is a staff account and can't sign in to the Student portal. Please use the <a href="admin.html">Staff login</a>.`;
+    setRole("staff"); await F.signOut(auth); return;
+  }
+  setRole("student");
   const [snap, fees] = await Promise.all([F.getDoc(F.doc(db, "students", user.uid)), getFees()]);
   S.me = snap.exists() ? Object.assign({ id: snap.id }, snap.data()) : null;
   S.fees = fees; S.staff = staff;
@@ -269,8 +278,7 @@ function timeline(status) {
 
 function renderStudent(view) {
   const me = S.me, staffLink = "";
-  const fromStaff = new URLSearchParams(location.search).get("from") === "staff";
-  const notStaffNote = fromStaff ? `<p class="callout warn">${esc(user.email)} is not on the staff list, so you're in the Student portal. Staff: ask an administrator to add this Gmail under Trainers, or sign out and use your staff Google account.</p>` : "";
+  const notStaffNote = "";
   let body = "";
   if (view === "edit" || !me) body = applicationForm(me);
   else if (me.status === "applied") body = feeStep();
@@ -291,7 +299,7 @@ function renderStudent(view) {
         r.insertAdjacentHTML("beforebegin", `<p class="callout bad">Your admission fee payment could not be verified. Please check the details and submit it again, or contact us on WhatsApp.</p>`);
       }
     });
-    wirePayForm("adm2", "Admission fee", async (pay) => { await F.addDoc(F.collection(db, "payments"), pay); toast("Payment details submitted."); await studentPortal(); });
+    wirePayForm("adm2", "Admission fee", async (pay, ref) => { await F.setDoc(ref, pay); toast("Payment details submitted."); await studentPortal(); });
   }
   else wireDashboard();
 }
@@ -394,7 +402,9 @@ function payForm(purpose, fixedAmount, idPrefix = "p") {
         ${upi ? `<div class="pay-row"><div class="qr-wrap"><div class="qr" id="${idPrefix}_qr" role="img" aria-label="UPI payment QR code"></div><p class="form-note">Scan with any UPI app</p></div>
           <div class="pay-side"><a class="btn btn-solid" id="${idPrefix}_link" href="#">Open UPI app</a><p class="form-note">Paying to <b>${esc(CFG.upiId)}</b> (${esc(CFG.upiName || "")}). Check the name in your UPI app before paying.</p></div></div>`
         : `<p class="form-note">Ask our team on WhatsApp for UPI payment details.</p>`}
-        <div class="field"><label for="${idPrefix}_utr">UPI transaction ID / UTR *</label><input id="${idPrefix}_utr" inputmode="numeric" maxlength="30" autocomplete="off" placeholder="12-digit number from your UPI app"></div>
+        <div class="field"><label for="${idPrefix}_utr">12-digit UTR / UPI reference number *</label><input id="${idPrefix}_utr" inputmode="numeric" maxlength="14" autocomplete="off" placeholder="e.g. 431234567890"></div>
+        <details class="utr-help"><summary>Where do I find the UTR?</summary><ul class="plain-list"><li><b>Google Pay:</b> open the payment → "UPI transaction ID".</li><li><b>PhonePe:</b> History → the payment → "UTR".</li><li><b>Paytm:</b> the payment → "UPI Ref No".</li><li><b>BHIM / bank app:</b> "UPI Ref" or "RRN" (12 digits).</li></ul></details>
+        <div class="field"><label for="${idPrefix}_shot">Payment screenshot <span class="hint">(optional, helps us verify faster)</span></label><input id="${idPrefix}_shot" type="file" accept="image/*"><img id="${idPrefix}_shotPrev" class="shot-prev" alt="Screenshot preview" hidden></div>
       </div>
       <div class="cta-row"><button class="btn btn-coral" type="submit">Submit payment details</button></div>
       <p class="form-note">Our team checks every payment. It shows as “Awaiting check” until verified.</p>
@@ -416,16 +426,30 @@ function wirePayForm(idPrefix, purposeFixed, onDone) {
     $("#" + idPrefix + "_link").href = link || "#";
   };
   form.addEventListener("input", refreshQr); form.addEventListener("change", refreshQr); refreshQr();
+  let shot = "";
+  const shotIn = $("#" + idPrefix + "_shot");
+  if (shotIn) shotIn.addEventListener("change", async (e) => {
+    const f = e.target.files[0], prev = $("#" + idPrefix + "_shotPrev");
+    if (!f) { shot = ""; prev.hidden = true; return; }
+    try { shot = await resizeImage(f, 900, 0.7, 160000); prev.src = shot; prev.hidden = false; }
+    catch (err) { e.target.value = ""; shot = ""; formError(form, "That file isn't a picture. Choose a screenshot image."); }
+  });
   form.addEventListener("submit", async (ev) => {
     ev.preventDefault(); formError(form, "");
-    const amount = Math.round(+amt.value), m = method(), utr = ($("#" + idPrefix + "_utr").value || "").replace(/\s/g, "");
+    const amount = Math.round(+amt.value), m = method(), utr = ($("#" + idPrefix + "_utr").value || "").replace(/\D/g, "");
     if (!(amount >= 1 && amount <= 100000)) { amt.focus(); return formError(form, "Please enter the amount."); }
-    if (m === "upi" && !/^[A-Za-z0-9]{6,30}$/.test(utr)) { $("#" + idPrefix + "_utr").focus(); return formError(form, "Enter the UPI transaction ID shown in your UPI app after paying."); }
+    if (m === "upi" && !/^\d{12}$/.test(utr)) { $("#" + idPrefix + "_utr").focus(); return formError(form, "Enter the 12-digit UTR / UPI reference number from your UPI app (see “Where do I find the UTR?”)."); }
     const pay = { uid: user.uid, name: S.me.name, studentId: S.me.studentId || "", purpose: purpose(), amount, method: m, status: "pending", createdAt: F.serverTimestamp() };
-    if (m === "upi") pay.utr = utr;
+    if (m === "upi") { pay.utr = utr; if (shot) pay.shot = shot; }
+    // a UPI payment's document id is its UTR, so the database itself refuses the same UTR twice
+    const ref = m === "upi" ? F.doc(db, "payments", "upi_" + utr) : F.doc(F.collection(db, "payments"));
     try {
-      await busy(form.querySelector("[type=submit]"), "Submitting…", () => onDone(pay));
-    } catch (e) { formError(form, errText(e)); }
+      await busy(form.querySelector("[type=submit]"), "Submitting…", () => onDone(pay, ref));
+    } catch (e) {
+      formError(form, m === "upi" && String(e.code || "").includes("permission-denied")
+        ? "This UTR has already been submitted. Check the number in your UPI app, or contact us on WhatsApp if you think this is a mistake."
+        : errText(e));
+    }
   });
 }
 
@@ -443,9 +467,9 @@ function feeStep() {
 }
 function wireFeeForm() {
   $("#editApp").onclick = () => renderStudent("edit");
-  wirePayForm("adm", "Admission fee", async (pay) => {
+  wirePayForm("adm", "Admission fee", async (pay, ref) => {
     const b = F.writeBatch(db);
-    b.set(F.doc(F.collection(db, "payments")), pay);
+    b.set(ref, pay);
     b.update(F.doc(db, "students", user.uid), { status: "fee_submitted", updatedAt: F.serverTimestamp() });
     await b.commit();
     toast("Payment details submitted."); await studentPortal();
@@ -507,7 +531,7 @@ function dashboard() {
     </div>
     <section class="form-card wide" id="d-att"><div class="sec-head"><h3>Attendance</h3><div class="cal-nav"><button type="button" class="btn btn-outline btn-sm" id="calPrev" aria-label="Previous month">‹</button><b id="calLabel"></b><button type="button" class="btn btn-outline btn-sm" id="calNext" aria-label="Next month">›</button></div></div>
       <div class="streak-row" id="streakRow"></div>
-      <div class="att-wrap"><div id="calendar" class="calendar"></div><div><p class="att-stat"><b id="attCount">0</b> days this month</p><div id="attList" class="mini-list"></div></div></div>
+      <div class="att-wrap"><div id="calendar" class="calendar"></div><div><p class="att-stat"><b id="attCount">0</b> days this month</p><div id="attList"></div></div></div>
       <h4 class="mini-h">Badges</h4><div class="badges" id="badgeRow"></div></section>
     <div class="portal-grid">
       <section class="form-card" id="d-certs"><h3>Certificates</h3><div id="certBox" class="mini-list"><p class="form-note">Loading…</p></div></section>
@@ -529,7 +553,7 @@ async function wireDashboard() {
   drawIdCard($("#idCanvas"), me, logo, photo);
   $("#idDl").onclick = () => $("#idCanvas").toBlob((b) => download((me.studentId || "student-id") + ".png", b), "image/png");
   $("#idPrint").onclick = () => printImage($("#idCanvas").toDataURL("image/png"), me.studentId, "85.6mm 54mm");
-  wirePayForm("fee", null, async (pay) => { await F.addDoc(F.collection(db, "payments"), pay); toast("Payment details submitted."); $(".pay-details").open = false; loadMyPayments(); });
+  wirePayForm("fee", null, async (pay, ref) => { await F.setDoc(ref, pay); toast("Payment details submitted."); $(".pay-details").open = false; loadMyPayments(); });
   loadMyPayments();
 
   // attendance
@@ -540,7 +564,7 @@ async function wireDashboard() {
   $("#todayBox").innerHTML = today
     ? `<p class="checked"><span aria-hidden="true">✓</span> Checked in at ${fmtTime(today.at)}</p>`
     : me.status === "active"
-      ? `<p>At the pool, scan the <b>check-in QR code</b> on the trainer's screen with your phone camera. Allow location when asked.</p><p class="form-note">Report 10 minutes before your batch for free-hand exercise.</p>`
+      ? `<p>At the pool, scan the <b>check-in QR code</b> shown on the trainer's screen. Allow camera and location when asked.</p><div class="cta-row"><button type="button" class="btn btn-coral" id="scanBtn">Scan QR to mark present</button></div><p class="form-note">Report 10 minutes before your batch for free-hand exercise.</p>`
       : `<p class="form-note">Check-in is available for active students.</p>`;
   let month = istDay().slice(0, 7);
   const draw = () => {
@@ -555,10 +579,11 @@ async function wireDashboard() {
     }
     $("#calendar").innerHTML = h; $("#attCount").textContent = count;
     const list = att.filter((a) => a.day.startsWith(month)).sort((a, b) => b.day.localeCompare(a.day));
-    $("#attList").innerHTML = list.length ? list.slice(0, 12).map((a) => `<div class="mini-row"><span>${fmtDate(a.day)}</span><span>${fmtTime(a.at)} ${badge(a.method)}</span></div>`).join("") : `<p class="form-note">No attendance this month.</p>`;
+    $("#attList").innerHTML = list.length ? attTable(list, false) : `<p class="form-note">No attendance this month.</p>`;
   };
   const shift = (k) => { const [y, m] = month.split("-").map(Number), d = new Date(Date.UTC(y, m - 1 + k, 1)); month = d.toISOString().slice(0, 7); draw(); };
   renderStreaks(att);
+  if ($("#scanBtn")) $("#scanBtn").onclick = openScanner;
   if (me.status === "active") nextBatchBox(me.batch);
   $("#calPrev").onclick = () => shift(-1); $("#calNext").onclick = () => shift(1); draw();
 
@@ -701,6 +726,68 @@ async function myDataPdf(me, att, pay, certs) {
 }
 
 
+
+// ---------- in-portal QR scanner (camera → the staff portal's check-in QR)
+async function openScanner() {
+  const ov = document.createElement("div"); ov.className = "kiosk scanner"; ov.setAttribute("role", "dialog"); ov.setAttribute("aria-label", "Scan check-in QR");
+  ov.innerHTML = `<div class="kiosk-inner"><p class="eyebrow">Attendance</p><h2>Scan the check-in QR</h2>
+    <div class="scan-frame"><video id="scanVid" playsinline muted></video><span class="scan-corners" aria-hidden="true"></span><span class="scan-line" aria-hidden="true"></span></div>
+    <p class="kiosk-sub" id="scanMsg">Point your camera at the QR code on the trainer's screen.</p><button type="button" class="btn btn-outline" id="scanClose">Cancel</button></div>`;
+  document.body.appendChild(ov); document.body.style.overflow = "hidden";
+  const vid = $("#scanVid", ov), msg = $("#scanMsg", ov);
+  let stream = null, alive = true, detector = null;
+  const close = () => { alive = false; if (stream) stream.getTracks().forEach((t) => t.stop()); document.body.style.overflow = ""; ov.remove(); };
+  $("#scanClose", ov).onclick = close;
+  try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false }); }
+  catch (e) { msg.textContent = e && e.name === "NotAllowedError" ? "Camera permission was denied. Allow camera for this site in your browser settings and try again." : "Couldn't open the camera on this device."; return; }
+  vid.srcObject = stream; await vid.play().catch(() => {});
+  if ("BarcodeDetector" in window) { try { detector = new window.BarcodeDetector({ formats: ["qr_code"] }); } catch (e) { detector = null; } }
+  if (!detector && !window.jsQR) { try { await loadScript("vendor/jsQR.js"); } catch (e) { msg.textContent = "Couldn't start the scanner. Check your internet and try again."; return; } }
+  const cv = document.createElement("canvas"), g = cv.getContext("2d", { willReadFrequently: true });
+  const handle = (text) => {
+    let u; try { u = new URL(text); } catch (e) { return false; }
+    const here = new URL("attend.html", location.href);
+    if (u.origin !== here.origin || u.pathname !== here.pathname || !u.searchParams.get("c")) { msg.textContent = "That isn't a Dreamer check-in QR. Scan the code on the trainer's screen."; return false; }
+    msg.textContent = "Got it! Marking you present…"; close(); location.href = here.pathname + "?c=" + encodeURIComponent(u.searchParams.get("c")); return true;
+  };
+  const scan = async () => {
+    if (!alive) return;
+    if (vid.readyState >= 2 && vid.videoWidth) {
+      try {
+        if (detector) { const r = await detector.detect(vid); if (r[0] && handle(r[0].rawValue)) return; }
+        else {
+          const w = Math.min(640, vid.videoWidth), h = Math.round((vid.videoHeight * w) / vid.videoWidth); cv.width = w; cv.height = h;
+          g.drawImage(vid, 0, 0, w, h); const r = window.jsQR(g.getImageData(0, 0, w, h).data, w, h, { inversionAttempts: "dontInvert" });
+          if (r && handle(r.data)) return;
+        }
+      } catch (e) { /* keep scanning */ }
+    }
+    setTimeout(scan, 180);
+  };
+  scan();
+}
+
+
+// ---------- attendance history table (student + staff)
+const WEEKDAY = (iso) => new Date(iso + "T12:00:00+05:30").toLocaleDateString("en-IN", { weekday: "short", timeZone: "Asia/Kolkata" });
+function attHow(a, staffView) {
+  if (a.method === "qr") return `<span class="badge info">QR at pool</span>`;
+  return `<span class="badge muted">Marked by staff</span>${staffView && a.markedBy ? `<small class="by">${esc(a.markedBy)}</small>` : ""}`;
+}
+function lateness(a) {
+  const start = batchMinutes(a.batch), t = toDate(a.at); if (start == null || !t) return "";
+  const p = {}; new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(t).forEach((x) => (p[x.type] = x.value));
+  const m = +p.hour * 60 + +p.minute;
+  if (m < start - 90 || m > start + 60) return `<span class="badge muted">Outside batch time</span>`;
+  if (m <= start - 10) return `<span class="badge ok">On time</span>`;
+  if (m <= start + 5) return `<span class="badge warn">Just in time</span>`;
+  return `<span class="badge bad">Late ${m - start} min</span>`;
+}
+function attTable(rows, staffView) {
+  return `<div class="table-wrap"><table class="table att-table"><thead><tr><th>Date</th><th>Day</th><th>Time</th><th>Batch</th><th>Arrival</th><th>How</th></tr></thead><tbody>${rows.map((a) =>
+    `<tr><td data-l="Date"><b>${fmtDate(a.day)}</b></td><td data-l="Day">${WEEKDAY(a.day)}</td><td data-l="Time">${fmtTime(a.at)}</td><td data-l="Batch">${esc(a.batch || "—")}</td><td data-l="Arrival">${lateness(a)}</td><td data-l="How">${attHow(a, staffView)}</td></tr>`).join("")}</tbody></table></div>`;
+}
+
 // ---------- streaks, badges and next-batch countdown
 const BADGES = [[1, "First splash", "Your first session"], [10, "Water friend", "10 sessions"], [25, "Lane regular", "25 sessions"],
   [50, "Pool pro", "50 sessions"], [100, "Century swimmer", "100 sessions"]];
@@ -826,9 +913,9 @@ async function downloadCertificate(c) {
 async function attendPage() {
   const code = new URLSearchParams(location.search).get("c") || "";
   const shell = (title, body, kind = "") => { root.innerHTML = accountBar("", S.me && S.me.name) + `<section class="form-card checkin ${kind}"><h3>${title}</h3>${body}</section>`; wireSignOut(); };
-  if (!code) return shell("Scan the QR code at the pool", `<p>Ask your trainer to show the check-in QR code, then scan it with your phone camera.</p>`);
+  if (!code) { shell("Scan the QR code at the pool", `<p>Ask your trainer to show the check-in QR code, then scan it here.</p><div class="cta-row"><button type="button" class="btn btn-coral" id="scanBtn">Scan QR to mark present</button></div>`); $("#scanBtn").onclick = openScanner; return; }
   root.innerHTML = `<p class="form-note">Checking your account…</p>`;
-  if (await getStaff()) return shell("This is a staff account", `<p>Students check in with their own account. To mark a student present, use <a href="admin.html#attendance">Staff portal → Attendance</a>.</p>`);
+  if (await getStaff()) return shell("This is a staff account", `<p>Only students check in by scanning. To mark a student present, use <a href="admin.html#attendance">Staff portal → Attendance</a>.</p>`);
   const snap = await F.getDoc(F.doc(db, "students", user.uid));
   const me = snap.exists() ? snap.data() : null;
   S.me = me;
@@ -902,9 +989,11 @@ async function staffPortal() {
   root.innerHTML = `<p class="form-note">Checking staff access…</p>`;
   A.staff = await getStaff();
   if (!A.staff) {
-    root.innerHTML = `<p class="form-note">This account isn't on the staff list. Opening the Student portal…</p>`;
-    location.replace("student.html?from=staff"); return;
+    // students (and anyone not on the staff list) can't use the Staff portal
+    blockedMsg = `${esc(user.email)} is not a staff account and can't sign in here. Students please use the <a href="student.html">Student login</a>.`;
+    await F.signOut(auth); return;
   }
+  setRole("staff");
   A.role = A.staff.role;
   const tabs = A.role === "admin" ? TABS_ADMIN : TABS_TRAINER;
   const want = location.hash.slice(1);
@@ -1036,18 +1125,58 @@ async function approve(s, { program, batch, validTill }, verifyFee) {
 
 // ---------- payments
 async function tPayments(p) {
-  const pay = (await payments(true)).sort(byNewest("createdAt"));
-  const pend = pay.filter((x) => x.status === "pending"), done = pay.filter((x) => x.status !== "pending").slice(0, 100);
-  const row = (x, actions) => `<div class="mini-row pay-row-a" data-id="${x.id}"><span><b>${esc(x.name)}</b> <small>${esc(x.studentId || "Applicant")}</small><small>${esc(x.purpose)} · ${fmtDate(x.createdAt)} · ${x.method === "upi" ? "UPI " + esc(x.utr || "") : "Cash"}</small></span>
-    <span class="row-actions"><b>${money(x.amount)}</b> ${actions ? `<button type="button" class="btn btn-solid btn-sm" data-ok>Verify</button><button type="button" class="btn btn-outline btn-sm" data-no>Reject</button>` : badge(x.status)}</span></div>`;
-  p.innerHTML = `<section class="form-card wide"><h3>Awaiting check (${pend.length})</h3><p class="form-note">Match each UPI transaction ID against your bank or UPI app before verifying.</p>${pend.map((x) => row(x, true)).join("") || `<p class="empty">Nothing to verify.</p>`}</section>
+  const [pay, fees] = await Promise.all([payments(true), getFees()]);
+  pay.sort(byNewest("createdAt"));
+  const pend = pay.filter((x) => x.status === "pending"), done = pay.filter((x) => x.status !== "pending").slice(0, 150);
+  const utrCount = {}; pay.forEach((x) => { if (x.utr) utrCount[x.utr] = (utrCount[x.utr] || 0) + 1; });
+  const expected = (x) => (x.purpose === "Admission fee" ? fees.admission : /^Monthly fee/.test(x.purpose) ? fees.monthly : null);
+  const row = (x, pending) => {
+    const exp = expected(x), off = pending && exp && +exp !== +x.amount;
+    return `<div class="pay-card${pending ? "" : " done"}" data-id="${esc(x.id)}" data-utr="${esc(x.utr || "")}">
+      ${pending ? `<input type="checkbox" class="pay-sel" aria-label="Select payment of ${esc(x.name)}">` : ""}
+      <span class="pay-main"><b>${esc(x.name)}</b> <small>${esc(x.studentId || "Applicant")} · ${esc(x.purpose)} · ${fmtDate(x.createdAt)} ${fmtTime(x.createdAt)}</small>
+        <span class="pay-utr">${x.method === "upi" ? `UTR <code>${esc(x.utr || "—")}</code> <button type="button" class="btn-link" data-copy="${esc(x.utr || "")}">Copy</button>` : "Cash at the pool"}
+        ${off ? `<span class="badge warn">Expected ${money(exp)}</span>` : ""}${x.utr && utrCount[x.utr] > 1 ? `<span class="badge bad">UTR used ${utrCount[x.utr]}×</span>` : ""}<span class="match-flag badge ok" hidden>Found in statement</span></span></span>
+      ${safePhoto(x.shot) ? `<button type="button" class="shot-thumb" data-shot="${esc(x.id)}" aria-label="View payment screenshot"><img src="${safePhoto(x.shot)}" alt=""></button>` : ""}
+      <span class="row-actions"><b>${money(x.amount)}</b> ${pending ? `<button type="button" class="btn btn-solid btn-sm" data-ok>Verify</button><button type="button" class="btn btn-outline btn-sm" data-no>Reject</button>` : badge(x.status)}</span></div>`;
+  };
+  p.innerHTML = `<section class="form-card wide"><div class="sec-head"><h3>Awaiting check (${pend.length})</h3><span class="toolbar"><input type="search" id="payQ" placeholder="Search name or UTR" aria-label="Search payments"></span></div>
+      ${pend.length ? `<details class="bank-match" open><summary>Match with your bank statement</summary>
+        <p class="form-note">Paste UPI credit SMS messages or lines copied from your bank statement / UPI business app. Every 12-digit UTR in the text is matched to the payments below.</p>
+        <textarea id="bankText" rows="4" placeholder="e.g. Rs 1500 credited to A/c XX1234 by UPI Ref 431234567890 …"></textarea>
+        <div class="cta-row"><button type="button" class="btn btn-outline btn-sm" id="bankGo">Find matches</button><button type="button" class="btn btn-solid btn-sm" id="bankVerify" hidden>Verify matched</button><span class="form-note" id="bankOut" aria-live="polite"></span></div></details>` : ""}
+      <div id="pendList">${pend.map((x) => row(x, true)).join("") || `<p class="empty">Nothing to verify.</p>`}</div>
+      ${pend.length ? `<div class="cta-row"><button type="button" class="btn btn-outline btn-sm" id="selAll">Select all</button><button type="button" class="btn btn-solid btn-sm" id="verifySel" disabled>Verify selected</button></div>` : ""}</section>
     <section class="form-card wide"><div class="sec-head"><h3>History</h3><button type="button" class="btn btn-outline btn-sm" id="payCsv">Export CSV</button></div>${done.map((x) => row(x, false)).join("") || `<p class="empty">No payments yet.</p>`}</section>`;
+  const setStatus = (ids, ok) => Promise.all(ids.map((id) => F.updateDoc(F.doc(db, "payments", id), { status: ok ? "verified" : "rejected", verifiedBy: user.email, verifiedAt: F.serverTimestamp() })));
   $$("[data-ok],[data-no]", p).forEach((b) => (b.onclick = async () => {
     const id = b.closest("[data-id]").dataset.id, ok = b.hasAttribute("data-ok");
-    try { await busy(b, "…", () => F.updateDoc(F.doc(db, "payments", id), { status: ok ? "verified" : "rejected", verifiedBy: user.email, verifiedAt: F.serverTimestamp() })); toast(ok ? "Payment verified." : "Payment rejected."); tPayments(p); }
+    try { await busy(b, "…", () => setStatus([id], ok)); toast(ok ? "Payment verified." : "Payment rejected."); tPayments(p); }
     catch (e) { toast(errText(e), "error"); }
   }));
-  $("#payCsv").onclick = () => csv("payments.csv", [["Date", "Student ID", "Name", "Purpose", "Amount", "Method", "UTR", "Status"]].concat(pay.map((x) => [fmtDate(x.createdAt), x.studentId, x.name, x.purpose, x.amount, x.method, x.utr || "", x.status])));
+  $$("[data-copy]", p).forEach((b) => (b.onclick = () => { navigator.clipboard && navigator.clipboard.writeText(b.dataset.copy).then(() => { b.textContent = "Copied"; setTimeout(() => (b.textContent = "Copy"), 1500); }); }));
+  $$("[data-shot]", p).forEach((b) => (b.onclick = () => { const x = pay.find((y) => y.id === b.dataset.shot); modal(`<h3>Payment screenshot</h3><p class="form-note">${esc(x.name)} · ${money(x.amount)} · UTR ${esc(x.utr || "")}</p><img class="shot-full" src="${safePhoto(x.shot)}" alt="Payment screenshot">`); }));
+  const sels = () => $$(".pay-sel:checked", p);
+  const syncSel = () => { const v = $("#verifySel"); if (v) { v.disabled = !sels().length; v.textContent = sels().length ? `Verify selected (${sels().length})` : "Verify selected"; } };
+  $$(".pay-sel", p).forEach((c) => (c.onchange = syncSel));
+  if ($("#selAll")) $("#selAll").onclick = () => { const all = $$(".pay-sel", p).filter((c) => !c.closest(".pay-card").hidden); const on = !all.every((c) => c.checked); all.forEach((c) => (c.checked = on)); syncSel(); };
+  if ($("#verifySel")) $("#verifySel").onclick = async (ev) => {
+    const ids = sels().map((c) => c.closest("[data-id]").dataset.id);
+    try { await busy(ev.currentTarget, "Verifying…", () => setStatus(ids, true)); toast(`${ids.length} payment${ids.length > 1 ? "s" : ""} verified.`); tPayments(p); } catch (e) { toast(errText(e), "error"); }
+  };
+  $("#payQ").oninput = () => { const q = $("#payQ").value.trim().toLowerCase(); $$("#pendList .pay-card", p).forEach((c) => (c.hidden = !!q && !c.textContent.toLowerCase().includes(q))); };
+  let matched = [];
+  if ($("#bankGo")) $("#bankGo").onclick = () => {
+    const found = new Set(($("#bankText").value.match(/(?<!\d)\d{12}(?!\d)/g) || []));
+    matched = pend.filter((x) => x.utr && found.has(x.utr));
+    $$("#pendList .pay-card", p).forEach((c) => { const hit = found.has(c.dataset.utr); $(".match-flag", c).hidden = !hit; c.classList.toggle("matched", hit); });
+    $("#bankOut").textContent = found.size ? `${found.size} UTR${found.size > 1 ? "s" : ""} in the text · ${matched.length} match${matched.length === 1 ? "es" : ""} a pending payment` : "No 12-digit UTR numbers found in the text.";
+    $("#bankVerify").hidden = !matched.length; $("#bankVerify").textContent = `Verify ${matched.length} matched`;
+  };
+  if ($("#bankVerify")) $("#bankVerify").onclick = async (ev) => {
+    try { await busy(ev.currentTarget, "Verifying…", () => setStatus(matched.map((x) => x.id), true)); toast(`${matched.length} matched payment${matched.length > 1 ? "s" : ""} verified.`); tPayments(p); } catch (e) { toast(errText(e), "error"); }
+  };
+  $("#payCsv").onclick = () => csv("payments.csv", [["Date", "Student ID", "Name", "Purpose", "Amount", "Method", "UTR", "Status", "Verified by"]].concat(pay.map((x) => [fmtDate(x.createdAt), x.studentId, x.name, x.purpose, x.amount, x.method, x.utr || "", x.status, x.verifiedBy || ""])));
 }
 function csv(name, rows) {
   const q = (v) => { v = String(v == null ? "" : v); if (/^[=+\-@]/.test(v)) v = "'" + v; return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
@@ -1082,6 +1211,7 @@ async function openStudent(id) {
     <dl class="info-grid"><dt>Born</dt><dd>${fmtDate(s.dob)} (age ${ageOn(s.dob)})</dd><dt>Phone</dt><dd><a href="tel:${esc(s.phone)}">${esc(s.phone)}</a></dd><dt>Emergency</dt><dd>${esc(s.emergency)}</dd><dt>Guardian</dt><dd>${esc(s.guardian || "—")}</dd>
       <dt>Blood</dt><dd>${esc(s.blood || "—")}</dd><dt>Address</dt><dd>${esc(s.address || "—")}</dd><dt>Attendance</dt><dd>${att.length} days total</dd>
       <dt>Payments</dt><dd>${pay.length ? pay.map((x) => `${esc(x.purpose)}: ${money(x.amount)} ${badge(x.status)}`).join("<br>") : "None"}</dd><dt>Certificates</dt><dd>${certs.length ? certs.map((c) => `${esc(c.title)} (${esc(c.id)})`).join("<br>") : "None"}</dd><dt>Email</dt><dd>${esc(s.email || "—")}</dd></dl>
+    ${att.length ? `<h4 class="mini-h">Recent attendance</h4>${attTable(att.slice().sort((a, b) => b.day.localeCompare(a.day)).slice(0, 10), true)}` : ""}
     <form id="editStu" class="form-grid" novalidate>
       <h4 class="full mini-h">Edit details</h4>
       <div class="field full"><label>Full name *</label><input name="name" maxlength="80" value="${esc(s.name)}"></div>
@@ -1148,18 +1278,34 @@ async function tAttendance(p) {
   p.innerHTML = `<div class="kiosk-cta form-card wide"><div><h3>Check-in QR</h3><p class="form-note">Show this on a phone or tablet at the pool. Students scan it with their phone camera. The code changes every 30 seconds and works only at the pool.</p></div><button type="button" class="btn btn-coral" id="kioskGo">Open check-in QR</button></div>
     <section class="form-card wide"><div class="sec-head"><h3>Attendance</h3><div class="toolbar"><input type="date" id="attDay" value="${day}" max="${istDay()}" aria-label="Date"><button type="button" class="btn btn-outline btn-sm" id="attCsv">Export month (CSV)</button></div></div>
       <div id="attOut"><p class="form-note">Loading…</p></div>
-      <form id="manual" class="manual" novalidate><label for="mSel">Mark present manually</label><div class="toolbar"><select id="mSel"><option value="">Choose student</option></select><button class="btn btn-solid btn-sm" type="submit">Mark present</button></div></form></section>`;
+      <form id="manual" class="manual" novalidate><label for="mSel">Mark present manually <span class="hint">(for swimmers without a phone)</span></label><div class="toolbar"><select id="mSel"><option value="">Choose student</option></select><button class="btn btn-solid btn-sm" type="submit">Mark present</button></div></form></section>
+    <section class="form-card wide"><div class="sec-head"><h3>Student attendance history</h3><div class="toolbar"><select id="hSel" aria-label="Choose student"><option value="">Choose student</option></select><button type="button" class="btn btn-outline btn-sm" id="hCsv" disabled>Export CSV</button></div></div><div id="hOut"><p class="form-note">Choose a student to see every check-in with time, batch and arrival.</p></div></section>`;
   $("#kioskGo").onclick = openKiosk;
   const load = async () => {
     const d = $("#attDay").value || istDay(); A.attDay = d;
     const snap = await F.getDocs(F.query(F.collection(db, "attendance"), F.where("day", "==", d)));
     const rows = snap.docs.map((x) => x.data()).sort((a, b) => (toDate(a.at) || 0) - (toDate(b.at) || 0));
-    $("#attOut").innerHTML = `<p class="att-stat"><b>${rows.length}</b> present on ${fmtDate(d)}</p>` + (rows.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>Time</th><th>Student</th><th>ID</th><th>Batch</th><th>How</th></tr></thead><tbody>${rows.map((r) => `<tr><td>${fmtTime(r.at)}</td><td>${esc(r.name)}</td><td>${esc(r.studentId)}</td><td>${esc(r.batch || "—")}</td><td>${badge(r.method)}</td></tr>`).join("")}</tbody></table></div>` : "");
+    $("#attOut").innerHTML = `<p class="att-stat"><b>${rows.length}</b> present on ${fmtDate(d)}</p>` + (rows.length ? `<div class="table-wrap"><table class="table att-table"><thead><tr><th>Time</th><th>Student</th><th>ID</th><th>Batch</th><th>Arrival</th><th>How</th></tr></thead><tbody>${rows.map((r) => `<tr><td>${fmtTime(r.at)}</td><td>${esc(r.name)}</td><td>${esc(r.studentId)}</td><td>${esc(r.batch || "—")}</td><td>${lateness(r)}</td><td>${attHow(r, true)}</td></tr>`).join("")}</tbody></table></div>` : "");
     const present = new Set(rows.map((r) => r.uid));
     const ro = await rosterList().catch(() => []);
     $("#mSel").innerHTML = `<option value="">Choose student</option>` + ro.filter((r) => !present.has(r.id)).sort((a, b) => a.name.localeCompare(b.name)).map((r) => `<option value="${r.id}">${esc(r.name)} (${esc(r.studentId)})</option>`).join("");
   };
   $("#attDay").onchange = load;
+  rosterList().then((ro) => {
+    $("#hSel").innerHTML = `<option value="">Choose student</option>` + ro.slice().sort((a, b) => a.name.localeCompare(b.name)).map((r) => `<option value="${esc(r.id)}">${esc(r.name)} (${esc(r.studentId)})</option>`).join("");
+  }).catch(() => {});
+  let hist = [];
+  $("#hSel").onchange = async () => {
+    const id = $("#hSel").value, out = $("#hOut"); $("#hCsv").disabled = true; if (!id) { out.innerHTML = ""; return; }
+    out.innerHTML = `<p class="form-note">Loading…</p>`;
+    try {
+      hist = (await F.getDocs(F.query(F.collection(db, "attendance"), F.where("uid", "==", id)))).docs.map((d) => d.data()).sort((a, b) => b.day.localeCompare(a.day));
+      const month = istDay().slice(0, 7), thisMonth = hist.filter((a) => a.day.startsWith(month)).length;
+      out.innerHTML = `<div class="streak-row"><div class="streak"><b>${hist.length}</b><span>sessions in total</span></div><div class="streak"><b>${thisMonth}</b><span>this month</span></div><div class="streak"><b>${hist[0] ? fmtDate(hist[0].day) : "—"}</b><span>last session</span></div></div>` + (hist.length ? attTable(hist, true) : `<p class="empty">No attendance yet.</p>`);
+      $("#hCsv").disabled = !hist.length;
+    } catch (e) { out.innerHTML = `<p class="callout bad">${esc(errText(e))}</p>`; }
+  };
+  $("#hCsv").onclick = () => { const r = hist[0] || {}; csv(`attendance-${r.studentId || "student"}.csv`, [["Date", "Day", "Time", "Batch", "How", "Marked by"]].concat(hist.map((a) => [a.day, WEEKDAY(a.day), fmtTime(a.at), a.batch, a.method === "qr" ? "QR at pool" : "Marked by staff", a.markedBy || ""]))); };
   $("#manual").addEventListener("submit", async (ev) => {
     ev.preventDefault(); const id = $("#mSel").value, d = $("#attDay").value || istDay(); if (!id) return;
     const r = (await rosterList()).find((x) => x.id === id);

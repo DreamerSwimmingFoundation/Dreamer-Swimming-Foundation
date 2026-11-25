@@ -112,15 +112,19 @@ service cloud.firestore {
       allow get, list: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid);
       allow create: if signedIn()
         && exists(studentPath(request.auth.uid))
-        && request.resource.data.keys().hasOnly(['uid', 'name', 'studentId', 'purpose', 'amount', 'method', 'utr', 'status', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['uid', 'name', 'studentId', 'purpose', 'amount', 'method', 'utr', 'shot', 'status', 'createdAt'])
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.status == 'pending'
         && request.resource.data.amount is int
         && request.resource.data.amount > 0 && request.resource.data.amount <= 100000
         && request.resource.data.method in ['upi', 'cash']
         && request.resource.data.purpose is string && request.resource.data.purpose.size() <= 60
+        // UPI: 12-digit UTR, and the document id is "upi_<UTR>" so the same UTR can't be submitted twice
         && (request.resource.data.method == 'cash'
-            || (request.resource.data.utr is string && request.resource.data.utr.matches('^[A-Za-z0-9]{6,30}$')))
+            || (request.resource.data.utr is string && request.resource.data.utr.matches('^[0-9]{12}$') && id == 'upi_' + request.resource.data.utr))
+        && (!('shot' in request.resource.data)
+            || (request.resource.data.shot is string && request.resource.data.shot.size() <= 200000
+                && request.resource.data.shot.matches('^data:image/jpeg;base64,[A-Za-z0-9+/=]+$')))
         && request.resource.data.createdAt == request.time;
       allow update, delete: if isAdmin();
     }
