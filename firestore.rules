@@ -37,7 +37,8 @@ service cloud.firestore {
     // Fields a student may write on their own application
     function appKeys() {
       return ['name', 'dob', 'gender', 'phone', 'emergency', 'program', 'batch', 'blood', 'guardian',
-              'address', 'photo', 'consent', 'guardianConsent', 'email', 'updatedAt'];
+              'address', 'photo', 'consent', 'guardianConsent', 'email', 'updatedAt',
+              'mother', 'po', 'ps', 'dist', 'pin', 'resi', 'height', 'weight', 'level', 'occupation', 'proofType'];
     }
     function validApp(d) {
       return d.name is string && d.name.size() >= 2 && d.name.size() <= 80
@@ -48,7 +49,28 @@ service cloud.firestore {
         && d.photo.matches('^data:image/jpeg;base64,[A-Za-z0-9+/=]+$')
         && d.consent == true
         && shortText(d, 'gender', 30) && shortText(d, 'batch', 40) && shortText(d, 'blood', 5)
-        && shortText(d, 'guardian', 80) && shortText(d, 'address', 300) && shortText(d, 'email', 120);
+        && shortText(d, 'guardian', 80) && shortText(d, 'address', 300) && shortText(d, 'email', 120)
+        && shortText(d, 'mother', 80) && shortText(d, 'po', 60) && shortText(d, 'ps', 60) && shortText(d, 'dist', 60)
+        && shortText(d, 'pin', 6) && shortText(d, 'resi', 15) && shortText(d, 'height', 10) && shortText(d, 'weight', 10)
+        && shortText(d, 'level', 10) && shortText(d, 'occupation', 80) && shortText(d, 'proofType', 30);
+    }
+    // swimmer is at least 5 years old today (India time)
+    function fiveOrOlder(dob, t) {
+      return t.year() - int(dob[0:4]) > 5
+        || (t.year() - int(dob[0:4]) == 5
+            && (t.month() > int(dob[5:7]) || (t.month() == int(dob[5:7]) && t.day() >= int(dob[8:10]))));
+    }
+    // everything the paper admission form asks for
+    function fullForm(d) {
+      return validApp(d)
+        && d.guardian is string && d.guardian.size() >= 2
+        && d.address is string && d.address.size() >= 5
+        && d.po is string && d.po.size() >= 2 && d.ps is string && d.ps.size() >= 2 && d.dist is string && d.dist.size() >= 2
+        && d.pin is string && d.pin.matches('^[1-9][0-9]{5}$')
+        && d.gender in ['Male', 'Female']
+        && d.level in ['Novice', 'Swimmer']
+        && d.proofType in ['Aadhaar card', 'Birth certificate', 'Voter card']
+        && fiveOrOlder(d.dob, request.time + duration.value(330, 'm'));
     }
 
     // ---------- staff (trainers & admins), document id = lowercase Gmail ----------
@@ -76,7 +98,7 @@ service cloud.firestore {
         && request.resource.data.status == 'applied'
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time
-        && validApp(request.resource.data);
+        && fullForm(request.resource.data);
 
       allow update: if isAdmin()
         // student edits the application before it is confirmed
@@ -85,7 +107,7 @@ service cloud.firestore {
             && request.resource.data.status in ['applied', 'fee_submitted']
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(appKeys().concat(['status']))
             && request.resource.data.updatedAt == request.time
-            && validApp(request.resource.data))
+            && fullForm(request.resource.data))
         // confirmed student updates contact details and photo (name, birth date, program, batch stay with the office)
         || (isMe(uid)
             && resource.data.status in ['active', 'inactive']
@@ -101,6 +123,22 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // ---------- age proof (Aadhaar / birth certificate / voter card): only the student and admins ----------
+    match /proofs/{uid} {
+      allow get: if isMe(uid) || isAdmin();
+      allow list: if false;
+      allow create, update: if isMe(uid)
+        && (!exists(studentPath(uid)) || get(studentPath(uid)).data.status in ['applied', 'fee_submitted', 'rejected'])
+        && request.resource.data.keys().hasOnly(['type', 'mime', 'name', 'data', 'at'])
+        && request.resource.data.type in ['Aadhaar card', 'Birth certificate', 'Voter card']
+        && request.resource.data.mime in ['image/jpeg', 'application/pdf']
+        && request.resource.data.name is string && request.resource.data.name.size() <= 120
+        && request.resource.data.data is string && request.resource.data.data.size() <= 950000
+        && (request.resource.data.data[0:23] == 'data:image/jpeg;base64,' || request.resource.data.data[0:28] == 'data:application/pdf;base64,')
+        && request.resource.data.at == request.time;
+      allow delete: if isAdmin();
+    }
+
     // ---------- roster: minimal list trainers need (no contact details) ----------
     match /roster/{uid} {
       allow read: if isStaff();
@@ -112,7 +150,10 @@ service cloud.firestore {
       allow get, list: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid);
       allow create: if signedIn()
         && exists(studentPath(request.auth.uid))
-        && request.resource.data.keys().hasOnly(['uid', 'name', 'studentId', 'purpose', 'amount', 'method', 'utr', 'shot', 'status', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['uid', 'name', 'studentId', 'purpose', 'items', 'amount', 'method', 'utr', 'shot', 'status', 'createdAt'])
+        && (!('items' in request.resource.data)
+            || (request.resource.data.items is map && request.resource.data.items.size() >= 1
+                && request.resource.data.items.keys().hasOnly(['Admission Fees', 'Subscription', 'Development Fund', 'Donation', 'Swimer Development Fund', 'Annual Meet', 'Service Charge'])))
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.status == 'pending'
         && request.resource.data.amount is int
@@ -131,10 +172,15 @@ service cloud.firestore {
 
     // ---------- attendance: one document per student per day, id = uid_YYYY-MM-DD ----------
     function kiosk() { return get(/databases/$(database)/documents/kiosk/current).data; }
-    // Pool: 22.7258249, 88.476228. The box is about ±440 m.
-    function atPool(d) {
+    function checkinPoint() { return get(/databases/$(database)/documents/settings/checkin).data; }
+    // within 20 m of the check-in point (metres per degree at the pool's latitude)
+    function within20m(d) {
       return d.lat is number && d.lng is number
-        && math.abs(d.lat - 22.7258) < 0.004 && math.abs(d.lng - 88.4762) < 0.004;
+        && math.pow((d.lat - checkinPoint().lat) * 111320, 2) + math.pow((d.lng - checkinPoint().lng) * 102680, 2) <= 400;
+    }
+    // start of that date in India (UTC+5:30)
+    function istStart(day) {
+      return timestamp.date(int(day[0:4]), int(day[5:7]), int(day[8:10])) - duration.value(330, 'm');
     }
     match /attendance/{id} {
       allow get: if isStaff() || (signedIn() && id.matches(request.auth.uid + '_[0-9]{4}-[0-9]{2}-[0-9]{2}'));
@@ -147,26 +193,27 @@ service cloud.firestore {
           && request.resource.data.day is string
           && id == request.resource.data.uid + '_' + request.resource.data.day
           && request.resource.data.at == request.time)
-        // student scans the live QR code at the pool
+        // student scans the fixed QR code at the pool
         || (isActiveStudent()
-          && request.resource.data.keys().hasOnly(['uid', 'name', 'studentId', 'program', 'batch', 'day', 'code', 'at', 'lat', 'lng', 'method'])
+          && request.resource.data.keys().hasOnly(['uid', 'name', 'studentId', 'program', 'batch', 'day', 'code', 'at', 'lat', 'lng', 'acc', 'method'])
           && request.resource.data.uid == request.auth.uid
           && request.resource.data.method == 'qr'
           && request.resource.data.code == kiosk().code
-          && request.resource.data.day == kiosk().day
-          && request.time < kiosk().at + duration.value(90, 's')
-          && id == request.auth.uid + '_' + kiosk().day
+          && request.resource.data.day is string && request.resource.data.day.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+          && request.time >= istStart(request.resource.data.day)
+          && request.time < istStart(request.resource.data.day) + duration.value(1, 'd')
+          && id == request.auth.uid + '_' + request.resource.data.day
           && request.resource.data.at == request.time
-          && atPool(request.resource.data));
+          && within20m(request.resource.data));
 
       allow update, delete: if isAdmin();
     }
 
-    // ---------- live check-in code shown on the trainer's screen ----------
-    // `at` is set by the server, so a wrong clock on the trainer's phone can't break check-in
+    // ---------- the fixed check-in code (shown only in the Staff portal) ----------
     match /kiosk/{id} {
       allow read: if isStaff();
-      allow write: if isStaff() && request.resource.data.at == request.time;
+      allow write: if isAdmin() && request.resource.data.code is string && request.resource.data.code.size() >= 16
+        && request.resource.data.at == request.time;
     }
 
     // ---------- certificates ----------
