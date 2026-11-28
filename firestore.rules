@@ -33,6 +33,18 @@ service cloud.firestore {
     }
     function phoneOk(v) { return v is string && v.matches('^[6-9][0-9]{9}$'); }
     function shortText(d, k, max) { return !(k in d) || (d[k] is string && d[k].size() <= max); }
+    // admin switches in Settings (settings/portal); missing document = defaults
+    function portalPath() { return /databases/$(database)/documents/settings/portal; }
+    function portalFlag(k, dflt) { return !exists(portalPath()) ? dflt : get(portalPath()).data.get(k, dflt); }
+    function canPublish() { return isAdmin() || (isStaff() && portalFlag('trainersPublish', true) == true); }
+    // India time, minutes after midnight
+    function istMinutes() {
+      return (request.time + duration.value(330, 'm')).hours() * 60 + (request.time + duration.value(330, 'm')).minutes();
+    }
+    // batch hours: 5:30–8:30, 15:30–18:30, 19:30–21:15
+    function inBatchHours() {
+      return (istMinutes() >= 330 && istMinutes() <= 510) || (istMinutes() >= 930 && istMinutes() <= 1110) || (istMinutes() >= 1170 && istMinutes() <= 1275);
+    }
 
     // Fields a student may write on their own application
     function appKeys() {
@@ -78,9 +90,11 @@ service cloud.firestore {
       allow get: if isStaff() || (verifiedEmail() && myEmail() == mail);
       allow list: if isStaff();
       allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(['name', 'phone', 'speciality', 'role', 'active', 'createdAt', 'email'])
         && request.resource.data.role in ['admin', 'trainer']
         && request.resource.data.active is bool
-        && request.resource.data.name is string;
+        && request.resource.data.name is string && request.resource.data.name.size() >= 2 && request.resource.data.name.size() <= 60
+        && (mail != myEmail() || (request.resource.data.role == 'admin' && request.resource.data.active == true));
       // every staff member can edit their own name, phone and speciality (not role or status)
       allow update: if isStaff() && myEmail() == mail
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'phone', 'speciality'])
@@ -98,7 +112,8 @@ service cloud.firestore {
         && request.resource.data.status == 'applied'
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time
-        && fullForm(request.resource.data);
+        && fullForm(request.resource.data)
+        && portalFlag('admissionsOpen', true) == true;
 
       allow update: if isAdmin()
         // student edits the application before it is confirmed
@@ -126,7 +141,7 @@ service cloud.firestore {
     // ---------- age proof (Aadhaar / birth certificate / voter card): only the student and admins ----------
     match /proofs/{uid} {
       allow get: if isMe(uid) || isAdmin();
-      allow list: if false;
+      allow list: if isAdmin();
       allow create, update: if isMe(uid)
         && (!exists(studentPath(uid)) || get(studentPath(uid)).data.status in ['applied', 'fee_submitted', 'rejected'])
         && request.resource.data.keys().hasOnly(['type', 'mime', 'name', 'data', 'at'])
@@ -189,8 +204,10 @@ service cloud.firestore {
       allow create: if
         // trainer or admin marks a student present by hand
         (isStaff()
+          && request.resource.data.keys().hasOnly(['uid', 'name', 'studentId', 'program', 'batch', 'day', 'at', 'method', 'markedBy'])
+          && request.resource.data.markedBy == myEmail()
           && request.resource.data.method == 'manual'
-          && request.resource.data.day is string
+          && request.resource.data.day is string && request.resource.data.day.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
           && id == request.resource.data.uid + '_' + request.resource.data.day
           && request.resource.data.at == request.time)
         // student scans the fixed QR code at the pool
@@ -204,7 +221,9 @@ service cloud.firestore {
           && request.time < istStart(request.resource.data.day) + duration.value(1, 'd')
           && id == request.auth.uid + '_' + request.resource.data.day
           && request.resource.data.at == request.time
-          && within20m(request.resource.data));
+          && within20m(request.resource.data)
+          && portalFlag('checkinOpen', true) == true
+          && (portalFlag('checkinHoursOnly', false) == false || inBatchHours()));
 
       allow update, delete: if isAdmin();
     }
@@ -224,41 +243,71 @@ service cloud.firestore {
     // Public verification copy: name, title, date and status only
     match /cert_public/{no} {
       allow get: if true;
-      allow list: if false;
+      allow list: if isAdmin();
       allow write: if isAdmin();
     }
 
     // ---------- magazine: photos and PDFs, public to read, staff to publish ----------
     match /magazine/{id} {
       allow read: if true;
-      allow create, update: if isStaff()
+      allow create, update: if canPublish()
         && request.resource.data.title is string && request.resource.data.title.size() <= 120
         && request.resource.data.type in ['image', 'pdf']
         && request.resource.data.parts is int && request.resource.data.parts >= 1 && request.resource.data.parts <= 25
         && (!('thumb' in request.resource.data) || (request.resource.data.thumb is string && request.resource.data.thumb.size() <= 100000));
-      allow delete: if isStaff();
+      allow delete: if canPublish();
       match /parts/{n} {
         allow read: if true;
-        allow create, update: if isStaff()
+        allow create, update: if canPublish()
           && request.resource.data.keys().hasOnly(['data'])
           && request.resource.data.data is string && request.resource.data.data.size() <= 750000;
-        allow delete: if isStaff();
+        allow delete: if canPublish();
       }
     }
 
     // ---------- notices ----------
     match /notices/{id} {
       allow read: if true;
-      allow create: if isStaff()
+      allow create: if canPublish()
+        && request.resource.data.keys().hasOnly(['title', 'text', 'important', 'by', 'createdAt'])
+        && request.resource.data.title is string && request.resource.data.title.size() <= 120
+        && request.resource.data.text is string && request.resource.data.text.size() <= 2000
+        && request.resource.data.by == myEmail() && request.resource.data.createdAt == request.time;
+      allow update: if canPublish()
+        && request.resource.data.keys().hasOnly(['title', 'text', 'important', 'by', 'createdAt'])
         && request.resource.data.title is string && request.resource.data.title.size() <= 120
         && request.resource.data.text is string && request.resource.data.text.size() <= 2000;
-      allow update, delete: if isStaff();
+      allow delete: if canPublish();
     }
 
     // ---------- settings & counters ----------
     match /settings/{id} {
       allow read: if signedIn();
-      allow write: if isAdmin();
+      allow write: if isAdmin() && (id != 'portal' || (
+        request.resource.data.keys().hasOnly(['admissionsOpen', 'admissionsNote', 'checkinOpen', 'checkinHoursOnly', 'trainersPublish',
+                                               'autoDeleteProof', 'staffIdleMin', 'validityMonths', 'upiId', 'upiName'])
+        && shortText(request.resource.data, 'admissionsNote', 300) && shortText(request.resource.data, 'upiId', 320)
+        && shortText(request.resource.data, 'upiName', 60)
+        && (!('staffIdleMin' in request.resource.data) || (request.resource.data.staffIdleMin is int && request.resource.data.staffIdleMin >= 0 && request.resource.data.staffIdleMin <= 240))
+        && (!('validityMonths' in request.resource.data) || (request.resource.data.validityMonths is int && request.resource.data.validityMonths >= 1 && request.resource.data.validityMonths <= 24))));
+    }
+
+    // ---------- activity log: staff add entries; nobody can change or delete them ----------
+    match /audit/{id} {
+      allow read: if isAdmin();
+      allow create: if isStaff()
+        && request.resource.data.keys().hasOnly(['at', 'by', 'action', 'target', 'detail'])
+        && request.resource.data.by == myEmail()
+        && request.resource.data.at == request.time
+        && request.resource.data.action is string && request.resource.data.action.size() <= 60
+        && request.resource.data.target is string && request.resource.data.target.size() <= 120
+        && request.resource.data.detail is string && request.resource.data.detail.size() <= 300;
+      allow update, delete: if false;
+    }
+
+    // ---------- anything not listed above is closed ----------
+    match /{other=**} {
+      allow read, write: if false;
     }
     match /meta/{id} {
       allow read, write: if isAdmin();

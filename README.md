@@ -86,6 +86,24 @@ Check these in order:
 - **Receipts**: payments use the bill-book heads (Admission Fees, Subscription, Development Fund, Donation, Swimer Development Fund, Annual Meet, Service Charge). Verifying a payment gives it the next bill number and the student can download the receipt in the bill-book layout. Set **Settings → Next bill number** once to continue from the paper book.
 - **Attendance QR**: Staff portal → Attendance → **Create check-in QR** (once), then stand next to where the poster will hang and tap **Set check-in point here**. Download the poster PDF and put it up. Students scan it from the Student portal; it counts only within 20 m of that point. Use **Replace QR** if the poster is copied.
 
+## Settings, security and starting fresh
+
+**Settings tab (admins)** is grouped into sections:
+- **Admissions**: open or close new applications (with your own message), default membership length, auto-delete age proofs after approval.
+- **Payments**: admission and monthly fees, UPI ID and payee name (no need to edit `config.js`), next bill number.
+- **Attendance**: switch QR check-in off on holidays; optionally allow it only during batch hours.
+- **Security**: automatic staff sign-out after inactivity, and whether trainers may post notices and magazine items.
+- **Activity log**: who did what and when. Entries can't be edited or deleted, even by admins.
+- **Start fresh**: deletes test data (students, payments, attendance, certificates, notices, magazine) after you type START FRESH. Staff, settings, the QR and the log are kept.
+
+The database rules enforce these switches, so they can't be bypassed from a browser. **Re-publish `firestore.rules` after every update.**
+
+**Recommended extra protection** (in the Firebase / Google Cloud console):
+1. Turn on **2-Step Verification** for every staff Google account.
+2. Restrict the web API key to your site (`raja2025-tech.github.io/*`, `*.firebaseapp.com/*`).
+3. Turn on **App Check** with reCAPTCHA v3 and put the site key in `config.js` as `appCheckSiteKey`.
+4. After a fresh start, optionally remove old test sign-ins under Authentication → Users.
+
 ## How privacy is protected
 - Students see only their own record. Administrators see student records. Trainers see only a
   roster (name, ID, program, batch) and attendance, never addresses, birthdays, phones, photos or payments.
