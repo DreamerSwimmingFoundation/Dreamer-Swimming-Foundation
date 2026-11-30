@@ -86,6 +86,15 @@ Check these in order:
 - **Receipts**: payments use the bill-book heads (Admission Fees, Subscription, Development Fund, Donation, Swimer Development Fund, Annual Meet, Service Charge). Verifying a payment gives it the next bill number and the student can download the receipt in the bill-book layout. Set **Settings → Next bill number** once to continue from the paper book.
 - **Attendance QR**: Staff portal → Attendance → **Create check-in QR** (once), then stand next to where the poster will hang and tap **Set check-in point here**. Download the poster PDF and put it up. Students scan it from the Student portal; it counts only within 20 m of that point. Use **Replace QR** if the poster is copied.
 
+## Sessions and easy maintenance
+
+- **Settings → Session**: open a new session every year (name, start date, length — 6 months by default). **Extend** adds 1–6 months and can push students' "valid till" with it. **Close** stops admissions and QR check-in and can set all active students to inactive. Past sessions stay listed.
+- **Renewals**: when the next session opens, Students → filter *Inactive* → **Renew all** (or renew one student from their page). Renewed students are valid till the session end.
+- **Settings → Website**: an announcement banner for every page, and pool holidays (the home page shows "Closed today" and QR check-in is blocked on those days).
+- **Overview → Needs attention**: students who haven't paid this month's subscription, memberships ending within 30 days and today's birthdays, each with a ready-made WhatsApp message.
+- **Settings → Backup**: one-click download of all records (without age proofs or payment screenshots).
+- The home page water now animates on every computer; visitors can pause it with the button in the corner.
+
 ## Settings, security and starting fresh
 
 **Settings tab (admins)** is grouped into sections:

@@ -57,6 +57,39 @@ function openWhatsApp(text) {
   if (p) cta.href = "student.html?program=" + encodeURIComponent(p);
 })();
 
+// ---------- public site info set by the office (Settings → Website / Session) ----------
+var siteReady = (function () {
+  var C = window.DSF || {}, fb = C.firebase || {};
+  if (!C.portalReady || !fb.projectId || !fb.apiKey || !window.fetch) return Promise.resolve(null);
+  try { var c = JSON.parse(sessionStorage.getItem("dsf_site") || "null"); if (c && Date.now() - c.t < 5 * 60000) return Promise.resolve(window.DSF_SITE = c.v); } catch (e) { /* ignore */ }
+  function val(v) {
+    if (!v) return null;
+    if ("stringValue" in v) return v.stringValue;
+    if ("booleanValue" in v) return v.booleanValue;
+    if ("integerValue" in v) return +v.integerValue;
+    if ("arrayValue" in v) return (v.arrayValue.values || []).map(val);
+    return null;
+  }
+  var url = "https://firestore.googleapis.com/v1/projects/" + encodeURIComponent(fb.projectId) + "/databases/(default)/documents/public/site?key=" + encodeURIComponent(fb.apiKey);
+  return fetch(url, { credentials: "omit" }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+    if (!j || !j.fields) return null;
+    var o = {}; Object.keys(j.fields).forEach(function (k) { o[k] = val(j.fields[k]); });
+    try { sessionStorage.setItem("dsf_site", JSON.stringify({ t: Date.now(), v: o })); } catch (e) { /* ignore */ }
+    return (window.DSF_SITE = o);
+  }).catch(function () { return null; });
+})();
+siteReady.then(function (site) {
+  if (!site || !site.bannerOn || !site.banner) return;
+  var b = document.createElement(site.bannerLink ? "a" : "div");
+  b.className = "site-banner tone-" + (["info", "warn", "ok"].indexOf(site.bannerTone) >= 0 ? site.bannerTone : "info");
+  if (site.bannerLink) b.href = site.bannerLink;
+  b.textContent = site.banner;
+  document.body.insertBefore(b, document.body.firstChild);
+  var root = document.documentElement;
+  function fit() { root.style.setProperty("--banner-h", b.offsetHeight + "px"); }
+  root.classList.add("has-banner"); fit(); window.addEventListener("resize", fit);
+});
+
 // ---------- Home: live pool status + today's batches (India time) ----------
 (function () {
   var pill = $id("poolStatus"), rows = document.querySelectorAll(".b-row");
@@ -88,6 +121,13 @@ function openWhatsApp(text) {
       text = (t.day === 1 ? "Closed today (Monday)" : "Done for today") + " · next batch " + when + " " + clock(next[1]);
       next = null;
     }
+    var site = window.DSF_SITE, todayIso = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+    if (site) {
+      var hol = (site.holidays || []).filter(function (h) { return String(h).slice(0, 10) === todayIso; })[0];
+      if (site.sessionName && site.sessionOpen === false) { state = "closed"; text = "Season break · " + site.sessionName + " has ended · see the notice board for the next session"; }
+      else if (site.sessionStart && todayIso < site.sessionStart) { state = "closed"; text = site.sessionName + " starts " + new Date(site.sessionStart + "T12:00:00Z").toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" }); }
+      else if (hol) { state = "closed"; text = "Closed today" + (String(hol).slice(11) ? " (" + String(hol).slice(11) + ")" : " (holiday)"); }
+    }
     if (pill) { pill.hidden = false; pill.dataset.state = state; $id("poolStatusText").textContent = text; }
     Array.prototype.forEach.call(rows, function (r) {
       var st = r.dataset.start.match(/(\d+):(\d+) (AM|PM)/), m = (+st[1] % 12 + (st[3] === "PM" ? 12 : 0)) * 60 + (+st[2]);
@@ -96,7 +136,7 @@ function openWhatsApp(text) {
       r.dataset.tag = tag;
     });
   }
-  update(); setInterval(update, 30000);
+  update(); setInterval(update, 30000); siteReady.then(update);
 })();
 
 // ---------- Home: program finder ----------
@@ -203,22 +243,31 @@ function initWater() {
   }
   function draw(sec) { gl.uniform1f(uT, sec); gl.drawArrays(gl.TRIANGLES, 0, 3); }
 
-  var still = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  var visible = true, raf = 0, last = 0, clock = 0, prev = 0;
+  // "reduce motion" (e.g. Windows with animation effects off): keep the water, just slower and calmer
+  var calm = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var speed = calm ? 0.35 : 1, paused = false;
+  try { paused = localStorage.getItem("dsf_water") === "off"; } catch (e) { /* private mode */ }
+  var visible = true, raf = 0, last = 0, clock = 3, prev = 0;
   function frame(now) {
     raf = 0;
-    if (!visible || document.hidden) return;
+    if (!visible || document.hidden || paused) return;
     if (now - last >= 33) {                       // about 30 frames a second
-      clock += Math.min(now - (prev || now), 100) / 1000; prev = now; last = now;
+      clock += speed * Math.min(now - (prev || now), 100) / 1000; prev = now; last = now;
       draw(clock);
     }
     raf = requestAnimationFrame(frame);
   }
-  function start() { if (!raf && !still) { prev = 0; raf = requestAnimationFrame(frame); } }
-  size(); draw(still ? 12 : 0); start();
+  function start() { if (!raf && !paused) { prev = 0; raf = requestAnimationFrame(frame); } }
+  size(); draw(clock); start();
+  // pause / play control (WCAG 2.2.2) — remembered on this device
+  var tb = document.createElement("button");
+  tb.type = "button"; tb.className = "water-toggle";
+  function label() { hero.classList.toggle("motion-paused", paused); tb.setAttribute("aria-label", paused ? "Play background animation" : "Pause background animation"); tb.setAttribute("aria-pressed", paused ? "true" : "false"); tb.innerHTML = paused ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>' : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>'; }
+  tb.addEventListener("click", function () { paused = !paused; try { localStorage.setItem("dsf_water", paused ? "off" : "on"); } catch (e) { /* ignore */ } label(); start(); });
+  label(); hero.appendChild(tb);
   // reveal the canvas only once a real frame is on it
   requestAnimationFrame(function () { requestAnimationFrame(function () { cv.classList.add("ready"); }); });
-  window.addEventListener("resize", function () { size(); if (still) draw(12); });
+  window.addEventListener("resize", function () { size(); draw(clock); });
   document.addEventListener("visibilitychange", start);
   if ("IntersectionObserver" in window) new IntersectionObserver(function (e) { visible = e[0].isIntersecting; start(); }).observe(hero);
   cv.addEventListener("webglcontextlost", function (e) { e.preventDefault(); cv.classList.remove("ready"); hero.classList.remove("has-water"); visible = false; });

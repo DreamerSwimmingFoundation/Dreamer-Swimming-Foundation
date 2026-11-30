@@ -36,6 +36,8 @@ service cloud.firestore {
     // admin switches in Settings (settings/portal); missing document = defaults
     function portalPath() { return /databases/$(database)/documents/settings/portal; }
     function portalFlag(k, dflt) { return !exists(portalPath()) ? dflt : get(portalPath()).data.get(k, dflt); }
+    function sitePath() { return /databases/$(database)/documents/public/site; }
+    function siteList(k) { return !exists(sitePath()) ? [] : get(sitePath()).data.get(k, []); }
     function canPublish() { return isAdmin() || (isStaff() && portalFlag('trainersPublish', true) == true); }
     // India time, minutes after midnight
     function istMinutes() {
@@ -223,6 +225,7 @@ service cloud.firestore {
           && request.resource.data.at == request.time
           && within20m(request.resource.data)
           && portalFlag('checkinOpen', true) == true
+          && !(request.resource.data.day in siteList('holidayDates'))
           && (portalFlag('checkinHoursOnly', false) == false || inBatchHours()));
 
       allow update, delete: if isAdmin();
@@ -284,12 +287,35 @@ service cloud.firestore {
     match /settings/{id} {
       allow read: if signedIn();
       allow write: if isAdmin() && (id != 'portal' || (
-        request.resource.data.keys().hasOnly(['admissionsOpen', 'admissionsNote', 'checkinOpen', 'checkinHoursOnly', 'trainersPublish',
+        request.resource.data.keys().hasOnly(['sessionId', 'admissionsOpen', 'admissionsNote', 'checkinOpen', 'checkinHoursOnly', 'trainersPublish',
                                                'autoDeleteProof', 'staffIdleMin', 'validityMonths', 'upiId', 'upiName'])
         && shortText(request.resource.data, 'admissionsNote', 300) && shortText(request.resource.data, 'upiId', 320)
         && shortText(request.resource.data, 'upiName', 60)
         && (!('staffIdleMin' in request.resource.data) || (request.resource.data.staffIdleMin is int && request.resource.data.staffIdleMin >= 0 && request.resource.data.staffIdleMin <= 240))
         && (!('validityMonths' in request.resource.data) || (request.resource.data.validityMonths is int && request.resource.data.validityMonths >= 1 && request.resource.data.validityMonths <= 24))));
+    }
+
+    // ---------- seasons: one document per session (usually 6 months) ----------
+    match /sessions/{id} {
+      allow read: if signedIn();
+      allow write: if isAdmin()
+        && request.resource.data.name is string && request.resource.data.name.size() <= 40
+        && request.resource.data.start is string && request.resource.data.end is string
+        && request.resource.data.months is int && request.resource.data.months >= 1 && request.resource.data.months <= 24
+        && request.resource.data.status in ['open', 'closed'];
+    }
+
+    // ---------- public website info (banner, holidays, session): readable by everyone, nothing private ----------
+    match /public/{id} {
+      allow read: if true;
+      allow write: if isAdmin() && id == 'site'
+        && request.resource.data.keys().hasOnly(['sessionName', 'sessionStart', 'sessionEnd', 'sessionOpen', 'admissionsOpen',
+                                                 'bannerOn', 'banner', 'bannerTone', 'bannerLink', 'holidays', 'holidayDates', 'updatedAt'])
+        && shortText(request.resource.data, 'banner', 200) && shortText(request.resource.data, 'sessionName', 40)
+        && (!('bannerLink' in request.resource.data) || request.resource.data.bannerLink in ['', 'admission.html', 'notices.html', '#visit'])
+        && (!('bannerTone' in request.resource.data) || request.resource.data.bannerTone in ['info', 'warn', 'ok'])
+        && (!('holidays' in request.resource.data) || (request.resource.data.holidays is list && request.resource.data.holidays.size() <= 60))
+        && (!('holidayDates' in request.resource.data) || (request.resource.data.holidayDates is list && request.resource.data.holidayDates.size() <= 60));
     }
 
     // ---------- activity log: staff add entries; nobody can change or delete them ----------

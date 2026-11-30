@@ -52,13 +52,33 @@ const pad = (n, w = 4) => String(n).padStart(w, "0");
 const istDay = (d = new Date()) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(d);
 const plusMonths = (iso, m) => { const d = new Date(iso + "T12:00:00Z"); d.setUTCMonth(d.getUTCMonth() + (+m || 12)); return d.toISOString().slice(0, 10); };
 // admin-controlled switches (Settings tab); safe defaults when nothing is saved yet
-const PORTAL_DEFAULTS = { admissionsOpen: true, admissionsNote: "", checkinOpen: true, checkinHoursOnly: false, trainersPublish: true,
+const PORTAL_DEFAULTS = { sessionId: "", admissionsOpen: true, admissionsNote: "", checkinOpen: true, checkinHoursOnly: false, trainersPublish: true,
   autoDeleteProof: false, staffIdleMin: 30, validityMonths: 12, upiId: "", upiName: "" };
 async function getPortal() {
   try { const d = await F.getDoc(F.doc(db, "settings", "portal")); return Object.assign({}, PORTAL_DEFAULTS, d.exists() ? d.data() : {}); }
   catch (e) { return Object.assign({}, PORTAL_DEFAULTS); }
 }
 function applyPortal(pt) { if (pt.upiId) { CFG.upiId = pt.upiId; CFG.upiName = pt.upiName || CFG.upiName; } }
+// ---------- sessions (one swimming season, usually 6 months; can be extended)
+const lastDayBefore = (iso) => { const d = new Date(iso + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() - 1); return d.toISOString().slice(0, 10); };
+const sessionEnd = (start, months) => lastDayBefore(plusMonths(start, months));
+const monthSpan = (a, b) => `${new Date(a + "T12:00:00Z").toLocaleDateString("en-IN", { month: "short", year: "numeric", timeZone: "UTC" })} – ${new Date(b + "T12:00:00Z").toLocaleDateString("en-IN", { month: "short", year: "numeric", timeZone: "UTC" })}`;
+async function getSession(pt) {
+  const id = (pt || A.portal || S.portal || {}).sessionId; if (!id) return null;
+  try { const d = await F.getDoc(F.doc(db, "sessions", id)); return d.exists() ? Object.assign({ id }, d.data()) : null; } catch (e) { return null; }
+}
+const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+const sessionOpen = (ss) => !!(ss && ss.status === "open");
+// the small public document the website reads (banner, holidays, session) — nothing private goes here
+async function publishSite(extra = {}) {
+  const pt = A.portal || {}, ss = A.session;
+  const base = { sessionName: ss ? ss.name : "", sessionStart: ss ? ss.start : "", sessionEnd: ss ? ss.end : "", sessionOpen: sessionOpen(ss),
+    admissionsOpen: pt.admissionsOpen !== false, updatedAt: F.serverTimestamp() };
+  await F.setDoc(F.doc(db, "public", "site"), Object.assign(base, extra), { merge: true });
+}
+async function getSite() { try { const d = await F.getDoc(F.doc(db, "public", "site")); return d.exists() ? d.data() : {}; } catch (e) { return {}; } }
+const waLink = (phone, text) => `https://wa.me/91${String(phone || "").replace(/\D/g, "").slice(-10)}?text=${encodeURIComponent(text)}`;
+
 // tamper-proof activity log (staff can add entries, nobody can edit or delete them)
 function logAct(action, target = "", detail = "") {
   try {
@@ -303,6 +323,7 @@ async function studentPortal() {
   setRole("student");
   const [snap, fees, portal] = await Promise.all([F.getDoc(F.doc(db, "students", user.uid)), getFees(), getPortal()]);
   S.portal = portal; applyPortal(portal);
+  [S.session, S.site] = await Promise.all([getSession(portal), getSite()]);
   S.me = snap.exists() ? Object.assign({ id: snap.id }, snap.data()) : null;
   S.fees = fees; S.staff = staff;
   renderStudent();
@@ -643,7 +664,8 @@ async function loadMyPayments() {
 function dashboard() {
   const me = S.me;
   return `
-    ${me.status === "inactive" ? `<p class="callout warn">Your membership is currently inactive. Contact the office to reactivate it.</p>` : ""}
+    ${me.status === "inactive" ? `<p class="callout warn">Your membership is inactive${me.session && S.session && me.session !== S.session.id ? " (your last session has ended)" : ""}. ${sessionOpen(S.session) ? `<b>${esc(S.session.name)}</b> is open (${monthSpan(S.session.start, S.session.end)}). Contact the office or pay the subscription below to renew.` : "Contact the office to renew when the next session opens."}</p>` : ""}
+    ${me.status === "active" && S.session ? `<p class="session-chip"><span>${esc(S.session.name)}</span> ${monthSpan(S.session.start, S.session.end)} · membership valid till ${fmtDate(me.validTill)}</p>` : ""}
     ${me.dob && me.dob.slice(5) === istDay().slice(5) ? `<div class="bday" role="status"><span class="bday-cake" aria-hidden="true">🎂</span><div><b>Happy birthday, ${esc(String(me.name).split(/\s+/)[0].charAt(0) + String(me.name).split(/\s+/)[0].slice(1).toLowerCase())}!</b><p>Everyone at Dreamer Swimming Foundation wishes you a wonderful year in the water.</p></div><span class="confetti" aria-hidden="true">${"<i></i>".repeat(14)}</span></div>` : ""}
     <nav class="jump" aria-label="Sections"><a href="#d-today">Today</a><a href="#d-att">Attendance</a><a href="#d-notices">Notices</a><a href="#d-certs">Certificates</a><a href="#payments">Payments</a><a href="#d-profile">My profile</a><a href="#d-privacy">My data</a></nav>
     <section class="id-hero">
@@ -1225,8 +1247,12 @@ async function attendPage() {
   const day = istDay(), ref = F.doc(db, "attendance", user.uid + "_" + day);
   const prior = await F.getDoc(ref).catch(() => null);
   if (prior && prior.exists()) return shell("Already checked in today", `<p class="checked"><span aria-hidden="true">✓</span> ${esc(me.name)}, you checked in at ${fmtTime(prior.data().at)}.</p><p><a href="student.html#d-att">See your attendance</a></p>`, "ok");
-  const pt = await F.getDoc(F.doc(db, "settings", "checkin")).then((d) => (d.exists() ? d.data() : null)).catch(() => null);
+  const [pt, portal, site] = await Promise.all([F.getDoc(F.doc(db, "settings", "checkin")).then((d) => (d.exists() ? d.data() : null)).catch(() => null), getPortal(), getSite()]);
   if (!pt) return shell("Check-in isn't set up yet", `<p>Please ask your trainer to mark you present today.</p>`, "bad");
+  const hol = (site.holidays || []).find((h) => h.slice(0, 10) === day);
+  if (hol) return shell("The pool is closed today", `<p>${esc(hol.slice(11) || "Holiday")}. No check-in today. See you at the next batch!</p>`, "bad");
+  if (portal.checkinOpen === false) return shell("QR check-in is switched off", `<p>The office has paused QR check-in (for example between sessions). Your trainer can mark you present.</p>`, "bad");
+  if (portal.checkinHoursOnly) { const t = new Date(Date.now() + 330 * 60000), m = t.getUTCHours() * 60 + t.getUTCMinutes(); if (!((m >= 330 && m <= 510) || (m >= 930 && m <= 1110) || (m >= 1170 && m <= 1275))) return shell("Check-in opens near batch time", `<p>QR check-in works 5:30–8:30 AM, 3:30–6:30 PM and 7:30–9:15 PM.</p>`, "bad"); }
   const point = { lat: pt.lat, lng: pt.lng };
   const locate = () => new Promise((ok, bad) => {
     if (!navigator.geolocation) return bad({ code: 0 });
@@ -1329,7 +1355,7 @@ async function staffPortal() {
   }
   setRole("staff");
   A.role = A.staff.role;
-  A.portal = await getPortal(); applyPortal(A.portal);
+  A.portal = await getPortal(); applyPortal(A.portal); A.session = await getSession(A.portal);
   startIdleGuard(+A.portal.staffIdleMin || 0);
   try { if (!sessionStorage.getItem("dsf_logged_" + user.uid)) { sessionStorage.setItem("dsf_logged_" + user.uid, "1"); logAct("Signed in", A.role); } } catch (e) { /* ignore */ }
   const tabs = A.role === "admin" ? TABS_ADMIN : trainerTabs();
@@ -1405,6 +1431,25 @@ async function startFresh(keys, counters, out) {
   return total;
 }
 
+
+function attentionPanel(st, pay) {
+  const today = istDay(), month = today.slice(0, 7), soon = plusMonths(today, 1);
+  const label = new Date(today + "T12:00:00Z").toLocaleDateString("en-IN", { month: "short", year: "numeric", timeZone: "UTC" });
+  const act = st.filter((s) => s.status === "active");
+  const paidSub = new Set(pay.filter((x) => x.status !== "rejected" && payItems(x).Subscription > 0 && (String(x.purpose || "").includes(label) || (!/\(/.test(x.purpose || "") && istDay(toDate(x.createdAt) || new Date()).slice(0, 7) === month))).map((x) => x.uid));
+  const due = act.filter((s) => !paidSub.has(s.id));
+  const ending = act.filter((s) => s.validTill && s.validTill >= today && s.validTill <= soon).sort((a, b) => a.validTill.localeCompare(b.validTill));
+  const bday = act.filter((s) => s.dob && s.dob.slice(5) === today.slice(5));
+  const fee = (S.fees && S.fees.monthly) || "";
+  const row = (s, extra, msg) => `<div class="mini-row"><span><b>${esc(s.name)}</b><small>${esc(s.studentId || "")} · ${esc(s.batch || "—")}${extra ? " · " + extra : ""}</small></span><span class="row-actions">${s.phone ? `<a class="btn btn-outline btn-sm wa" target="_blank" rel="noopener" href="${waLink(s.phone, msg)}">WhatsApp</a>` : ""}<button type="button" class="btn-link" data-open="${s.id}">Open</button></span></div>`;
+  const box = (id, title, list, render, empty) => `<details class="attn" id="${id}" ${list.length ? "open" : ""}><summary><b>${title}</b> <span class="badge ${list.length ? "warn" : "ok"}">${list.length}</span></summary>${list.length ? list.slice(0, 50).map(render).join("") + (list.length > 50 ? `<p class="form-note">…and ${list.length - 50} more.</p>` : "") : `<p class="form-note">${empty}</p>`}</details>`;
+  return `<section class="form-card wide"><h3>Needs attention</h3>
+    ${box("attDue", `Subscription not received for ${label}`, due, (s) => row(s, "", `Hello ${s.name}, this is a gentle reminder from Dreamer Swimming Foundation that the subscription${fee ? ` of Rs. ${fee}` : ""} for ${label} is due. You can pay by UPI from the Student portal. Thank you!`), "Everyone has paid this month. 🎉")}
+    ${box("attEnd", "Membership ending in the next 30 days", ending, (s) => row(s, "valid till " + fmtDate(s.validTill), `Hello ${s.name}, your Dreamer Swimming Foundation membership is valid till ${fmtDate(s.validTill)}. Please contact us to renew. Thank you!`), "No memberships ending soon.")}
+    ${bday.length ? box("attBday", "Birthdays today", bday, (s) => row(s, "turns " + ageOn(s.dob), `Happy birthday, ${s.name}! 🎂 Wishing you a wonderful year in and out of the water. — Dreamer Swimming Foundation`), "") : ""}
+  </section>`;
+}
+
 async function setupChecklist() {
   const [fees, kiosk, pt, cnt] = await Promise.all([getFees(), F.getDoc(F.doc(db, "kiosk", "current")), F.getDoc(F.doc(db, "settings", "checkin")), F.getDoc(F.doc(db, "meta", "counters"))].map((x) => x.catch(() => null)));
   const items = [
@@ -1425,7 +1470,10 @@ async function tOverview(p) {
   const act = st.filter((s) => s.status === "active").length;
   const del = st.filter((s) => s.deleteRequested);
   const setup = await setupChecklist().catch(() => "");
-  p.innerHTML = `${setup}<div class="stat-grid">
+  S.fees = await getFees().catch(() => ({}));
+  const ss = A.session;
+  const sessBox = ss ? `<p class="session-chip"><span>${esc(ss.name)}</span> ${monthSpan(ss.start, ss.end)} · ${sessionOpen(ss) ? (today_ => today_ > ss.end ? `<b class="warn-t">ended ${fmtDate(ss.end)}: extend or close it in Settings</b>` : `${Math.max(0, Math.round((new Date(ss.end) - new Date(today_)) / 86400000))} days left`)(istDay()) : "closed"}</p>` : (A.role === "admin" ? `<p class="session-chip"><a href="#settings" data-go="settings">Open a session in Settings</a></p>` : "");
+  p.innerHTML = `${setup}${sessBox}<div class="stat-grid">
       <button type="button" class="stat" data-go="applications"><b>${apps}</b><span>Applications waiting</span></button>
       <button type="button" class="stat" data-go="payments"><b>${pend}</b><span>Payments to verify</span></button>
       <button type="button" class="stat" data-go="students"><b>${act}</b><span>Active students</span></button>
@@ -1439,6 +1487,7 @@ async function tOverview(p) {
   $$("[data-go]", p).forEach((b) => (b.onclick = () => showTab(b.dataset.go)));
   $$("[data-open]", p).forEach((b) => (b.onclick = () => openStudent(b.dataset.open)));
   $("#ovKiosk").onclick = openKiosk;
+  if (A.role === "admin") { p.insertAdjacentHTML("beforeend", attentionPanel(st, pay)); $$(".attn [data-open]", p).forEach((b) => (b.onclick = () => openStudent(b.dataset.open))); }
   wireErase(p, del, () => tOverview(p));
 }
 
@@ -1485,7 +1534,7 @@ async function tApplications(p) {
         <div class="form-grid">
           <div class="field"><label>Program</label><select name="program">${opts(PROGRAMS, s.program)}</select></div>
           <div class="field"><label>Batch *</label><select name="batch">${opts(BATCHES, s.batch, "Choose batch")}</select></div>
-          <div class="field"><label>Valid till</label><input type="date" name="validTill" value="${plusMonths(istDay(), A.portal.validityMonths)}"></div>
+          <div class="field"><label>Valid till ${sessionOpen(A.session) ? `<span class="hint">(end of ${esc(A.session.name)})</span>` : ""}</label><input type="date" name="validTill" value="${sessionOpen(A.session) ? A.session.end : plusMonths(istDay(), A.portal.validityMonths)}"></div>
           ${adm.some((x) => x.status === "pending") ? `<div class="field check"><label><input type="checkbox" name="verifyFee" checked> Mark admission fee as received</label></div>` : ""}
         </div>
         <div class="cta-row"><button class="btn btn-coral" type="submit">Approve admission</button><button class="btn btn-outline" type="button" data-reject>Reject…</button><button class="btn btn-outline" type="button" data-form="${s.id}">Admission form (PDF)</button></div>
@@ -1498,7 +1547,7 @@ async function tApplications(p) {
       ev.preventDefault(); formError(f, "");
       if (!f.batch.value) return formError(f, "Choose the batch for this student.");
       try {
-        await busy(f.querySelector("[type=submit]"), "Approving…", () => approve(s, { program: f.program.value, batch: f.batch.value, validTill: f.validTill.value || plusMonths(istDay(), A.portal.validityMonths) }, f.verifyFee && f.verifyFee.checked));
+        await busy(f.querySelector("[type=submit]"), "Approving…", () => approve(s, { program: f.program.value, batch: f.batch.value, validTill: f.validTill.value || (sessionOpen(A.session) ? A.session.end : plusMonths(istDay(), A.portal.validityMonths)) }, f.verifyFee && f.verifyFee.checked));
         toast(s.name + " approved."); tApplications(p);
       } catch (e) { formError(f, errText(e)); }
     });
@@ -1535,7 +1584,7 @@ async function approve(s, { program, batch, validTill }, verifyFee) {
     const cRef = F.doc(db, "meta", "counters"), c = await tx.get(cRef);
     let id = s.studentId;
     if (!id) { const n = ((c.exists() && c.data()["s" + year]) || 0) + 1; tx.set(cRef, { ["s" + year]: n }, { merge: true }); id = `DSF-${year}-${pad(n)}`; }
-    tx.update(F.doc(db, "students", s.id), { status: "active", studentId: id, program, batch, validTill, approvedAt: F.serverTimestamp(), approvedBy: user.email, updatedAt: F.serverTimestamp() });
+    tx.update(F.doc(db, "students", s.id), { status: "active", studentId: id, program, batch, validTill, session: (A.session && A.session.id) || "", approvedAt: F.serverTimestamp(), approvedBy: user.email, updatedAt: F.serverTimestamp() });
     tx.set(F.doc(db, "roster", s.id), { name: s.name, studentId: id, program, batch, status: "active" });
     return id;
   });
@@ -1633,9 +1682,24 @@ function csv(name, rows) {
 }
 
 // ---------- students
+
+// ---------- renew students for the current session
+async function renewStudents(list) {
+  const ss = A.session; if (!sessionOpen(ss)) throw new Error("Open a session first (Settings → Session).");
+  for (let i = 0; i < list.length; i += 200) {
+    const b = F.writeBatch(db);
+    list.slice(i, i + 200).forEach((x) => {
+      b.update(F.doc(db, "students", x.id), { status: "active", session: ss.id, validTill: ss.end, updatedAt: F.serverTimestamp() });
+      if (x.studentId) b.set(F.doc(db, "roster", x.id), { name: x.name, studentId: x.studentId, program: x.program || "", batch: x.batch || "", status: "active" });
+    });
+    await b.commit();
+  }
+  logAct("Renewed students", ss.name, `${list.length} student(s)`); A.students = null;
+}
+
 async function tStudents(p) {
   const st = await students(true);
-  p.innerHTML = `<div class="toolbar"><input type="search" id="sQ" placeholder="Search name, ID or phone" aria-label="Search students"><select id="sF" aria-label="Filter by status"><option value="active">Active</option><option value="inactive">Inactive</option><option value="rejected">Not approved</option><option value="">All</option></select></div><div id="sList" class="student-list"></div>`;
+  p.innerHTML = `${A.session ? `<p class="session-chip"><span>${esc(A.session.name)}</span> ${monthSpan(A.session.start, A.session.end)} · ${sessionOpen(A.session) ? "open" : "closed"}</p>` : ""}<div class="toolbar"><button type="button" class="btn btn-coral btn-sm" id="renewAll" hidden>Renew</button><input type="search" id="sQ" placeholder="Search name, ID or phone" aria-label="Search students"><select id="sF" aria-label="Filter by status"><option value="active">Active</option><option value="inactive">Inactive</option><option value="rejected">Not approved</option><option value="">All</option></select></div><div id="sList" class="student-list"></div>`;
   const draw = () => {
     const q = $("#sQ").value.trim().toLowerCase(), f = $("#sF").value;
     const list = st.filter((s) => (!f || s.status === f) && (!q || [s.name, s.studentId, s.phone].some((v) => String(v || "").toLowerCase().includes(q))))
@@ -1644,6 +1708,14 @@ async function tStudents(p) {
       <span><b>${esc(s.name)}</b><small>${esc(s.studentId || "—")} · ${esc(s.program)} · ${esc(s.batch || "—")}</small></span><span>${badge(s.status)}${s.deleteRequested ? ` <span class="badge bad">Deletion requested</span>` : ""}</span></button>`).join("")
       : `<p class="empty">No students match.</p>`;
     $$("[data-open]", p).forEach((b) => (b.onclick = () => openStudent(b.dataset.open)));
+    const rb = $("#renewAll"), ren = list.filter((x) => x.status === "inactive" && x.studentId);
+    rb.hidden = !(sessionOpen(A.session) && ren.length && f === "inactive");
+    rb.textContent = `Renew ${ren.length} for ${A.session ? A.session.name : "this session"}`;
+    rb.onclick = async () => {
+      if (rb.dataset.confirm !== "1") { rb.dataset.confirm = "1"; rb.textContent = `Tap again to renew ${ren.length} student(s)`; return; }
+      rb.dataset.confirm = "";
+      try { await busy(rb, "Renewing…", () => renewStudents(ren)); toast(`${ren.length} student(s) renewed.`); tStudents(p); } catch (e) { toast(errText(e), "error"); }
+    };
   };
   $("#sQ").oninput = draw; $("#sF").onchange = draw; draw();
 }
@@ -1660,7 +1732,7 @@ async function openStudent(id) {
     <dl class="info-grid"><dt>Born</dt><dd>${fmtDate(s.dob)} (age ${ageOn(s.dob)})</dd><dt>Phone</dt><dd><a href="tel:${esc(s.phone)}">${esc(s.phone)}</a></dd><dt>Emergency</dt><dd>${esc(s.emergency)}</dd><dt>Guardian</dt><dd>${esc(s.guardian || "—")}</dd>
       <dt>Blood</dt><dd>${esc(s.blood || "—")}</dd><dt>Address</dt><dd>${esc(s.address || "—")}</dd><dt>Attendance</dt><dd>${att.length} days total</dd>
       <dt>Payments</dt><dd>${pay.length ? pay.map((x) => `${esc(x.purpose)}: ${money(x.amount)} ${badge(x.status)}${x.billNo ? ` · Bill ${esc(x.billNo)}` : ""}`).join("<br>") : "None"}</dd><dt>Age proof</dt><dd>${s.proofType ? `${esc(s.proofType)} <button type="button" class="btn-link" id="msProof">View</button>` : "—"}</dd><dt>Certificates</dt><dd>${certs.length ? certs.map((c) => `${esc(c.title)} (${esc(c.id)})`).join("<br>") : "None"}</dd><dt>Email</dt><dd>${esc(s.email || "—")}</dd></dl>
-    <div class="cta-row"><button type="button" class="btn btn-outline btn-sm" id="msForm">Admission form (PDF)</button></div>
+    <div class="cta-row"><button type="button" class="btn btn-outline btn-sm" id="msForm">Admission form (PDF)</button>${s.status === "inactive" && s.studentId && sessionOpen(A.session) ? `<button type="button" class="btn btn-coral btn-sm" id="msRenew">Renew for ${esc(A.session.name)}</button>` : ""}${s.phone ? `<a class="btn btn-outline btn-sm" target="_blank" rel="noopener" href="${waLink(s.phone, `Hello ${s.name}, `)}">WhatsApp</a>` : ""}</div>
     ${att.length ? `<h4 class="mini-h">Recent attendance</h4>${attTable(att.slice().sort((a, b) => b.day.localeCompare(a.day)).slice(0, 10), true)}` : ""}
     <form id="editStu" class="form-grid" novalidate>
       <h4 class="full mini-h">Edit details</h4>
@@ -1680,6 +1752,7 @@ async function openStudent(id) {
       <div class="cta-row full"><button class="btn btn-solid btn-sm" type="submit">Save changes</button>${s.studentId ? `<button class="btn btn-outline btn-sm" type="button" id="stuCard">Download ID card</button><button class="btn btn-outline btn-sm" type="button" id="stuCert">Issue certificate</button>` : ""}</div></form>`);
   $("#msForm", dlg).onclick = (ev) => busy(ev.currentTarget, "Preparing…", () => admissionFormPdf(s, admissionBill(pay))).catch((e) => toast(errText(e), "error"));
   if ($("#msProof", dlg)) $("#msProof", dlg).onclick = () => viewProof(s);
+  if ($("#msRenew", dlg)) $("#msRenew", dlg).onclick = (ev) => busy(ev.currentTarget, "Renewing…", () => renewStudents([s])).then(() => { toast("Renewed."); dlg.close(); showTab(A.tab); }).catch((e) => toast(errText(e), "error"));
   const f = $("#editStu", dlg); let photo = safePhoto(s.photo);
   $("#e_photo", dlg).onchange = async (e) => { try { photo = await compressPhoto(e.target.files[0]); $("#e_prev", dlg).src = photo; $("#e_prev", dlg).hidden = false; } catch (err) { e.target.value = ""; formError(f, err.message); } };
   f.addEventListener("submit", async (ev) => {
@@ -2128,11 +2201,168 @@ async function tNotices(p) {
 }
 
 // ---------- settings
+
+// ---------- Settings → Session
+async function sessionSection(box, settingsPanel) {
+  const ss = A.session = await getSession(A.portal);
+  const pastSnap = await F.getDocs(F.collection(db, "sessions")).catch(() => null);
+  const past = pastSnap ? pastSnap.docs.map((d) => Object.assign({ id: d.id }, d.data())).filter((x) => !ss || x.id !== ss.id).sort((a, b) => String(b.start).localeCompare(a.start)) : [];
+  const st = await students();
+  const today = istDay(), open = sessionOpen(ss);
+  const inSess = ss ? st.filter((x) => x.status === "active" && x.session === ss.id).length : 0;
+  const activeAll = st.filter((x) => x.status === "active").length;
+  const y = +today.slice(0, 4), nextStart = (today.slice(5, 7) === "12" ? (y + 1) + "-01" : y + "-" + String(+today.slice(5, 7) + 1).padStart(2, "0")) + "-01";
+  box.innerHTML = `<h3>Session</h3><p class="form-note">Each year open a new swimming session (usually 6 months). You can extend it month by month, and close it at the end of the season.</p>
+    ${ss ? `<div class="session-card ${open ? "open" : ""}"><div><b>${esc(ss.name)}</b> ${open ? `<span class="badge ok">Open</span>` : `<span class="badge muted">Closed</span>`}
+        <p>${fmtDate(ss.start)} – ${fmtDate(ss.end)} · ${ss.months} month${ss.months > 1 ? "s" : ""}${open ? (today > ss.end ? ` · <b class="warn-t">end date passed</b>` : today < ss.start ? ` · starts in ${plural(Math.round((new Date(ss.start) - new Date(today)) / 86400000), "day")}` : ` · ${plural(Math.round((new Date(ss.end) - new Date(today)) / 86400000), "day")} left`) : ""}</p>
+        <p class="form-note">${inSess} active student${inSess === 1 ? "" : "s"} in this session${activeAll > inSess ? ` · ${activeAll - inSess} other active` : ""}</p></div></div>` : `<p class="callout warn">No session yet. Open the first one below.</p>`}
+    ${open ? `
+      <details class="sess-act"><summary class="btn btn-outline btn-sm">Extend session…</summary><form id="sessExt" class="form-grid" novalidate>
+        <div class="field"><label for="se_m">Extend by</label><select id="se_m">${[1, 2, 3, 4, 5, 6].map((m) => `<option value="${m}">${m} month${m > 1 ? "s" : ""} (till ${fmtDate(sessionEnd(ss.start, ss.months + m))})</option>`).join("")}</select></div>
+        <label class="keep full"><input type="checkbox" id="se_valid" checked> Also extend “valid till” for students in this session</label>
+        <div class="cta-row full"><button class="btn btn-coral btn-sm" type="submit">Extend</button></div></form></details>
+      <details class="sess-act"><summary class="btn btn-outline btn-sm danger">Close session…</summary><form id="sessClose" class="form-grid" novalidate>
+        <p class="form-note full">Closing stops new admissions and QR check-in. Records are kept.</p>
+        <label class="keep full"><input type="checkbox" id="sc_inact" checked> Mark all ${activeAll} active students as inactive (renew them when the next session opens)</label>
+        <div class="cta-row full"><button class="btn btn-outline btn-sm danger" type="submit" id="scGo">Close ${esc(ss.name)}</button></div></form></details>`
+    : `<details class="sess-act" ${ss ? "" : "open"}><summary class="btn btn-coral btn-sm">Open new session…</summary><form id="sessOpen" class="form-grid" novalidate>
+        <div class="field"><label for="so_name">Name</label><input id="so_name" maxlength="40" value="Session ${nextStart.slice(0, 4)}"></div>
+        <div class="field"><label for="so_start">Starts on</label><input id="so_start" type="date" value="${nextStart}"></div>
+        <div class="field"><label for="so_m">Length</label><select id="so_m">${[3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((m) => `<option value="${m}"${m === 6 ? " selected" : ""}>${m} months</option>`).join("")}</select></div>
+        <p class="form-note full" id="so_end"></p>
+        <label class="keep full"><input type="checkbox" id="so_adm" checked> Open admissions</label>
+        <label class="keep full"><input type="checkbox" id="so_cin" checked> Allow QR check-in</label>
+        <div class="cta-row full"><button class="btn btn-coral btn-sm" type="submit">Open session</button></div></form></details>`}
+    ${past.length ? `<h4 class="mini-h">Past sessions</h4><div class="table-wrap"><table class="table"><thead><tr><th>Session</th><th>Dates</th><th>Months</th><th>Students at close</th></tr></thead><tbody>${past.map((x) => `<tr><td>${esc(x.name)}</td><td>${fmtDate(x.start)} – ${fmtDate(x.end)}</td><td>${esc(x.months)}</td><td>${esc(x.students ?? "—")}</td></tr>`).join("")}</tbody></table></div>` : ""}`;
+  const reload = async () => { await sessionSection(box, settingsPanel); const ad = $("#p_open"); if (ad) ad.checked = A.portal.admissionsOpen; const ci = $("#p_cin"); if (ci) ci.checked = A.portal.checkinOpen; };
+  const so = $("#sessOpen", box);
+  if (so) {
+    const sync = () => { const st0 = $("#so_start").value; $("#so_end").textContent = st0 ? `Runs ${fmtDate(st0)} – ${fmtDate(sessionEnd(st0, +$("#so_m").value))}` : ""; };
+    so.addEventListener("input", sync); sync();
+    so.addEventListener("submit", async (ev) => {
+      ev.preventDefault(); formError(so, "");
+      const name = $("#so_name").value.trim(), start = $("#so_start").value, months = +$("#so_m").value;
+      if (name.length < 3) return formError(so, "Give the session a name, e.g. Session 2027.");
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(start)) return formError(so, "Choose the start date.");
+      const id = "S" + start.slice(0, 7), end = sessionEnd(start, months);
+      if (past.some((x) => x.id === id)) return formError(so, "A session starting that month already exists.");
+      try {
+        await busy(so.querySelector("[type=submit]"), "Opening…", async () => {
+          const b = F.writeBatch(db), flags = { sessionId: id, admissionsOpen: $("#so_adm").checked, checkinOpen: $("#so_cin").checked };
+          b.set(F.doc(db, "sessions", id), { name, start, months, end, status: "open", openedBy: user.email, openedAt: F.serverTimestamp() });
+          b.set(F.doc(db, "settings", "portal"), flags, { merge: true });
+          await b.commit();
+          Object.assign(A.portal, flags); A.session = { id, name, start, months, end, status: "open" };
+          await publishSite();
+        });
+        logAct("Opened session", name, `${start} to ${end}`); toast(`${name} is open.`); reload();
+      } catch (e) { formError(so, errText(e)); }
+    });
+  }
+  const se = $("#sessExt", box);
+  if (se) se.addEventListener("submit", async (ev) => {
+    ev.preventDefault(); formError(se, "");
+    const add = +$("#se_m").value, months = ss.months + add, end = sessionEnd(ss.start, months), oldEnd = ss.end;
+    try {
+      let n = 0;
+      await busy(se.querySelector("[type=submit]"), "Extending…", async () => {
+        await F.updateDoc(F.doc(db, "sessions", ss.id), { months, end, extendedBy: user.email, extendedAt: F.serverTimestamp() });
+        A.session = Object.assign({}, ss, { months, end });
+        if ($("#se_valid").checked) {
+          const list = st.filter((x) => x.status === "active" && x.session === ss.id && (!x.validTill || x.validTill <= oldEnd));
+          for (let i = 0; i < list.length; i += 400) { const b = F.writeBatch(db); list.slice(i, i + 400).forEach((x) => b.update(F.doc(db, "students", x.id), { validTill: end, updatedAt: F.serverTimestamp() })); await b.commit(); }
+          n = list.length; A.students = null;
+        }
+        await publishSite();
+      });
+      logAct("Extended session", ss.name, `+${add} month(s), now ends ${end}; ${n} membership(s) extended`); toast(`${ss.name} now ends ${fmtDate(end)}.`); reload();
+    } catch (e) { formError(se, errText(e)); }
+  });
+  const sc = $("#sessClose", box);
+  if (sc) sc.addEventListener("submit", async (ev) => {
+    ev.preventDefault(); formError(sc, ""); const b0 = $("#scGo", sc);
+    if (b0.dataset.confirm !== "1") { b0.dataset.confirm = "1"; b0.textContent = "Tap again to close the session"; return; }
+    try {
+      const act = st.filter((x) => x.status === "active");
+      await busy(b0, "Closing…", async () => {
+        const b = F.writeBatch(db), flags = { admissionsOpen: false, checkinOpen: false };
+        b.update(F.doc(db, "sessions", ss.id), { status: "closed", closedBy: user.email, closedAt: F.serverTimestamp(), students: inSess });
+        b.set(F.doc(db, "settings", "portal"), flags, { merge: true });
+        await b.commit();
+        Object.assign(A.portal, flags); A.session = Object.assign({}, ss, { status: "closed" });
+        if ($("#sc_inact").checked) for (let i = 0; i < act.length; i += 200) {
+          const bb = F.writeBatch(db);
+          act.slice(i, i + 200).forEach((x) => { bb.update(F.doc(db, "students", x.id), { status: "inactive", updatedAt: F.serverTimestamp() }); if (x.studentId) bb.set(F.doc(db, "roster", x.id), { name: x.name, studentId: x.studentId, program: x.program || "", batch: x.batch || "", status: "inactive" }); });
+          await bb.commit();
+        }
+        A.students = null;
+        await publishSite();
+      });
+      logAct("Closed session", ss.name, $("#sc_inact").checked ? `${act.length} student(s) set inactive` : "students unchanged"); toast(`${ss.name} closed.`); reload();
+    } catch (e) { formError(sc, errText(e)); }
+  });
+}
+
+// ---------- Settings → Website (banner + pool holidays, shown on the public site)
+async function websiteSection(box) {
+  const site = await getSite();
+  const hol = (site.holidays || []).join("\n");
+  box.innerHTML = `<h3>Website</h3><form id="webForm" novalidate>
+    <label class="switch"><input type="checkbox" id="w_on" ${site.bannerOn ? "checked" : ""}><span class="sw" aria-hidden="true"></span><span><b>Show an announcement banner</b><small>A strip at the top of every page, e.g. “Admissions open for Session 2027 — limited seats”.</small></span></label>
+    <div class="form-grid"><div class="field full"><label for="w_text">Banner text</label><input id="w_text" maxlength="200" value="${esc(site.banner || "")}"></div>
+      <div class="field"><label for="w_tone">Style</label><select id="w_tone">${[["info", "Blue (information)"], ["warn", "Orange (important)"], ["ok", "Green (good news)"]].map(([v, l]) => `<option value="${v}"${site.bannerTone === v ? " selected" : ""}>${l}</option>`).join("")}</select></div>
+      <div class="field"><label for="w_link">Banner link <span class="hint">(optional)</span></label><select id="w_link">${[["", "No link"], ["admission.html", "Admission page"], ["notices.html", "Notice board"], ["#visit", "Contact / map"]].map(([v, l]) => `<option value="${v}"${(site.bannerLink || "") === v ? " selected" : ""}>${l}</option>`).join("")}</select></div></div>
+    <div class="field"><label for="w_hol">Pool closed on (holidays)</label><textarea id="w_hol" rows="4" placeholder="2026-12-25 Christmas&#10;2027-01-26 Republic Day">${esc(hol)}</textarea>
+      <p class="form-note">One per line: date, then the reason. The website shows “Closed today” and QR check-in is switched off on these days. Past dates are removed automatically.</p></div>
+    <div class="cta-row"><button class="btn btn-coral" type="submit">Save website</button><a class="btn btn-outline" href="index.html" target="_blank" rel="noopener">View website</a></div></form>`;
+  $("#webForm").addEventListener("submit", async (ev) => {
+    ev.preventDefault(); const f = ev.target; formError(f, "");
+    const today = istDay(), lines = $("#w_hol").value.split(/\n+/).map((x) => x.trim()).filter(Boolean), holidays = [];
+    for (const l of lines) {
+      const m = /^(\d{4}-\d{2}-\d{2})\s*[-–,:]?\s*(.*)$/.exec(l);
+      if (!m || isNaN(new Date(m[1]))) return formError(f, `“${l}” — start each line with a date like 2026-12-25.`);
+      if (m[1] >= today) holidays.push((m[1] + " " + m[2].slice(0, 60)).trim());
+    }
+    holidays.sort();
+    const text = $("#w_text").value.trim();
+    if ($("#w_on").checked && text.length < 3) return formError(f, "Write the banner text.");
+    try {
+      await busy(f.querySelector("[type=submit]"), "Saving…", () => publishSite({ bannerOn: $("#w_on").checked, banner: text, bannerTone: $("#w_tone").value, bannerLink: $("#w_link").value, holidays: holidays.slice(0, 60), holidayDates: holidays.slice(0, 60).map((h) => h.slice(0, 10)) }));
+      $("#w_hol").value = holidays.join("\n");
+      logAct("Changed website", text ? "Banner: " + text.slice(0, 60) : "Banner off", `${holidays.length} holiday(s)`); toast("Website updated.");
+    } catch (e) { formError(f, errText(e)); }
+  });
+}
+
+// ---------- Settings → Backup
+async function backup(photos, out) {
+  const cols = ["students", "roster", "payments", "attendance", "certificates", "cert_public", "notices", "magazine", "staff", "settings", "sessions", "meta", "public"];
+  const data = { app: "Dreamer Swimming Foundation", exportedAt: new Date().toISOString(), exportedBy: user.email, collections: {} };
+  for (const c of cols) {
+    out.textContent = `Reading ${c}…`;
+    const snap = await F.getDocs(F.collection(db, c));
+    data.collections[c] = {};
+    snap.docs.forEach((d) => {
+      const v = Object.assign({}, d.data());
+      if (c === "students" && !photos) delete v.photo;
+      if (c === "payments") delete v.shot;
+      if (c === "magazine") delete v.thumb;
+      Object.keys(v).forEach((k) => { const t = toDate(v[k]); if (t && v[k] && typeof v[k] === "object") v[k] = t.toISOString(); });
+      data.collections[c][d.id] = v;
+    });
+  }
+  const n = Object.values(data.collections).reduce((a, x) => a + Object.keys(x).length, 0);
+  download(`dsf-backup-${istDay()}.json`, new Blob([JSON.stringify(data, null, 1)], { type: "application/json" }));
+  out.textContent = `Backup downloaded: ${n} records.`;
+  logAct("Downloaded backup", `${n} records`, photos ? "with photos" : "");
+}
+
 async function tSettings(p) {
   const [fees, cnt, pt] = await Promise.all([getFees(), F.getDoc(F.doc(db, "meta", "counters")).then((d) => (d.exists() ? d.data() : {})).catch(() => ({})), getPortal()]);
   A.portal = pt;
   const chk = (id, on, label, hint) => `<label class="switch"><input type="checkbox" id="${id}" ${on ? "checked" : ""}><span class="sw" aria-hidden="true"></span><span><b>${label}</b>${hint ? `<small>${hint}</small>` : ""}</span></label>`;
-  p.innerHTML = `<div class="settings-nav" role="navigation" aria-label="Settings sections">${["Admissions", "Payments", "Attendance", "Security", "Activity log", "Start fresh"].map((t) => `<a href="#set-${t.toLowerCase().replace(/\s+/g, "-")}" data-jump>${t}</a>`).join("")}</div>
+  p.innerHTML = `<div class="settings-nav" role="navigation" aria-label="Settings sections">${["Session", "Admissions", "Payments", "Attendance", "Website", "Security", "Backup", "Activity log", "Start fresh"].map((t) => `<a href="#set-${t.toLowerCase().replace(/\s+/g, "-")}" data-jump>${t}</a>`).join("")}</div>
+    <section class="form-card wide" id="set-session"><p class="form-note">Loading session…</p></section>
     <form class="form-card wide" id="set-admissions" novalidate><h3>Admissions</h3>
       ${chk("p_open", pt.admissionsOpen, "Accept new applications", "When off, new students see a “closed” message. Students who already applied are not affected.")}
       <div class="field"><label for="p_note">Message when closed</label><input id="p_note" maxlength="300" value="${esc(pt.admissionsNote)}" placeholder="e.g. New batches open on 1 April. Call us to join the waiting list."></div>
@@ -2157,18 +2387,24 @@ async function tSettings(p) {
       ${chk("p_tpub", pt.trainersPublish, "Trainers can post notices and magazine items", "When off, trainers only see Attendance.")}
       <ul class="plain-list sec-list"><li>Staff are signed out when the browser closes unless they tick “Keep me signed in”.</li><li>Only active students can check in, once a day, within ${CHECKIN_RADIUS_M} m; the database rejects everything else.</li><li>Age proofs and student contact details are visible to administrators only.</li><li>Every important staff action is recorded in the Activity log, which nobody can edit or delete.</li></ul>
       <div class="cta-row"><button class="btn btn-coral" type="submit">Save security</button></div></form>
+    <section class="form-card wide" id="set-website"><p class="form-note">Loading…</p></section>
+    <section class="form-card wide" id="set-backup"><h3>Backup</h3><p class="form-note">Download a copy of all records (students, payments, attendance, certificates, notices, staff, settings, sessions) as one file. Age-proof documents and payment screenshots are left out for privacy. Keep the file somewhere safe — it contains personal data.</p>
+      <div class="cta-row"><button type="button" class="btn btn-coral" id="bkGo">Download backup</button><label class="keep"><input type="checkbox" id="bkPhotos"> Include student photos (bigger file)</label></div><p class="form-note" id="bkOut" aria-live="polite"></p></section>
     <section class="form-card wide" id="set-activity-log"><div class="sec-head"><h3>Activity log</h3><span class="toolbar"><button type="button" class="btn btn-outline btn-sm" id="logLoad">Show recent activity</button><button type="button" class="btn btn-outline btn-sm" id="logCsv" disabled>Export CSV</button></span></div><div id="logOut"><p class="form-note">Who did what and when: sign-ins, approvals, payments, staff changes, deletions.</p></div></section>
     <section class="form-card wide danger-zone" id="set-start-fresh"><h3>Start fresh</h3>
       <p class="form-note">Removes test or old records so you can start the real season. Staff accounts, settings, fees, the check-in QR and the Activity log are kept. <b>This can't be undone.</b> Download CSV exports first if you need them.</p>
       <div class="fresh-list">${FRESH.map(([k, l]) => `<label><input type="checkbox" data-fresh="${k}" checked> ${esc(l)}</label>`).join("")}<label><input type="checkbox" id="freshCnt" checked> Restart student ID and bill numbers</label></div>
       <div class="field"><label for="freshTxt">Type <b>START FRESH</b> to confirm</label><input id="freshTxt" autocomplete="off" spellcheck="false"></div>
       <div class="cta-row"><button type="button" class="btn btn-outline danger" id="freshGo" disabled>Delete selected data</button></div><p class="form-note" id="freshOut" aria-live="polite"></p></section>`;
+  sessionSection($("#set-session"), p);
+  websiteSection($("#set-website"));
+  $("#bkGo").onclick = (ev) => busy(ev.currentTarget, "Preparing…", () => backup($("#bkPhotos").checked, $("#bkOut"))).catch((e) => toast(errText(e), "error"));
   $$("[data-jump]", p).forEach((a) => (a.onclick = (e) => { e.preventDefault(); const t = $(a.getAttribute("href")); if (t) t.scrollIntoView({ behavior: "smooth", block: "start" }); }));
   const savePortal = async (f, data, msg) => {
     formError(f, "");
     try {
       await busy(f.querySelector("[type=submit]"), "Saving…", () => F.setDoc(F.doc(db, "settings", "portal"), data, { merge: true }));
-      Object.assign(A.portal, data); applyPortal(A.portal); logAct("Changed settings", msg, JSON.stringify(data).slice(0, 280)); toast(msg + " saved.");
+      Object.assign(A.portal, data); applyPortal(A.portal); publishSite().catch(() => {}); logAct("Changed settings", msg, JSON.stringify(data).slice(0, 280)); toast(msg + " saved.");
     } catch (e) { formError(f, errText(e)); }
   };
   $("#set-admissions").addEventListener("submit", (ev) => {
