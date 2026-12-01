@@ -1,0 +1,19 @@
+name: ci-probe
+on:
+  push:
+    branches: [ci-probe]
+permissions:
+  contents: write
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - run: npx -y firebase-tools@15.37.0 --version > out.txt 2>&1; java -version >> out.txt 2>&1; echo done >> out.txt
+      - run: |
+          git config user.name ci; git config user.email ci@example.com
+          git checkout --orphan ci-results-probe; git rm -rq --cached . ; git add out.txt; git commit -qm "probe result"; git push -f origin ci-results-probe
