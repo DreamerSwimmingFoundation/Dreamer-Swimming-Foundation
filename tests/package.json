@@ -1,0 +1,11 @@
+{
+  "name": "dsf-tests",
+  "private": true,
+  "type": "module",
+  "description": "Checks the real Firestore security rules and the Autopilot in the Firebase emulator (runs on GitHub Actions)",
+  "dependencies": {
+    "@firebase/rules-unit-testing": "5.0.2",
+    "firebase": "12.19.0",
+    "firebase-admin": "14.5.1"
+  }
+}

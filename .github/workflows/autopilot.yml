@@ -1,0 +1,23 @@
+name: Autopilot
+# Daily automatic maintenance (see autopilot/run.mjs). Free for public repositories.
+on:
+  schedule:
+    - cron: "0 1 * * *"     # every day at 6:30 AM India time
+  workflow_dispatch:         # "Run workflow" button in the Actions tab
+permissions:
+  contents: read
+concurrency: autopilot
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - run: npm install --no-audit --no-fund --prefix autopilot
+      - run: node autopilot/run.mjs
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}

@@ -1,0 +1,10 @@
+{
+  "name": "dsf-autopilot",
+  "private": true,
+  "type": "module",
+  "description": "Daily automatic maintenance for Dreamer Swimming Foundation (runs on GitHub Actions)",
+  "dependencies": {
+    "firebase-admin": "14.5.1",
+    "nodemailer": "10.4.1"
+  }
+}

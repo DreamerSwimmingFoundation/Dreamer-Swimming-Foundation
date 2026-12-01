@@ -66,7 +66,8 @@ service cloud.firestore {
         && shortText(d, 'guardian', 80) && shortText(d, 'address', 300) && shortText(d, 'email', 120)
         && shortText(d, 'mother', 80) && shortText(d, 'po', 60) && shortText(d, 'ps', 60) && shortText(d, 'dist', 60)
         && shortText(d, 'pin', 6) && shortText(d, 'resi', 15) && shortText(d, 'height', 10) && shortText(d, 'weight', 10)
-        && shortText(d, 'level', 10) && shortText(d, 'occupation', 80) && shortText(d, 'proofType', 30);
+        && shortText(d, 'level', 10) && shortText(d, 'occupation', 80) && shortText(d, 'proofType', 30)
+        && shortText(d, 'readmitProgram', 60) && shortText(d, 'readmitBatch', 40);
     }
     // swimmer is at least 5 years old today (India time)
     function fiveOrOlder(dob, t) {
@@ -131,6 +132,20 @@ service cloud.firestore {
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['phone', 'emergency', 'guardian', 'blood', 'address', 'photo', 'updatedAt'])
             && request.resource.data.updatedAt == request.time
             && validApp(request.resource.data))
+        // former student asks for re-admission (keeps the same Student ID)
+        || (isMe(uid)
+            && resource.data.status == 'inactive' && request.resource.data.status == 'readmit'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'phone', 'emergency', 'guardian', 'occupation', 'address',
+                 'height', 'weight', 'readmitProgram', 'readmitBatch', 'readmitAt', 'consent', 'updatedAt'])
+            && request.resource.data.readmitAt == request.time && request.resource.data.updatedAt == request.time
+            && request.resource.data.consent == true
+            && validApp(request.resource.data)
+            && portalFlag('admissionsOpen', true) == true)
+        // ...and can cancel that request
+        || (isMe(uid)
+            && resource.data.status == 'readmit' && request.resource.data.status == 'inactive'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+            && request.resource.data.updatedAt == request.time)
         // student asks for their data to be deleted
         || (isMe(uid)
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deleteRequested', 'deleteRequestedAt'])
@@ -286,7 +301,13 @@ service cloud.firestore {
     // ---------- settings & counters ----------
     match /settings/{id} {
       allow read: if signedIn();
-      allow write: if isAdmin() && (id != 'portal' || (
+      allow write: if isAdmin() && (id != 'autopilot' || (
+        request.resource.data.keys().hasOnly(['enabled', 'expireMembers', 'closeSession', 'graceDays', 'feeReminders', 'feeDay', 'renewalReminders',
+                                               'meetingReminders', 'birthdayWishes', 'cleanHolidays', 'deleteProofs', 'proofDays', 'cleanMessages', 'email', 'dailySummary'])
+        && (!('graceDays' in request.resource.data) || (request.resource.data.graceDays is int && request.resource.data.graceDays >= 0 && request.resource.data.graceDays <= 60))
+        && (!('feeDay' in request.resource.data) || (request.resource.data.feeDay is int && request.resource.data.feeDay >= 1 && request.resource.data.feeDay <= 28))
+        && (!('proofDays' in request.resource.data) || (request.resource.data.proofDays is int && request.resource.data.proofDays >= 1 && request.resource.data.proofDays <= 365))))
+        && (id != 'portal' || (
         request.resource.data.keys().hasOnly(['sessionId', 'admissionsOpen', 'admissionsNote', 'checkinOpen', 'checkinHoursOnly', 'trainersPublish',
                                                'autoDeleteProof', 'staffIdleMin', 'validityMonths', 'upiId', 'upiName'])
         && shortText(request.resource.data, 'admissionsNote', 300) && shortText(request.resource.data, 'upiId', 320)
@@ -316,6 +337,44 @@ service cloud.firestore {
         && (!('bannerTone' in request.resource.data) || request.resource.data.bannerTone in ['info', 'warn', 'ok'])
         && (!('holidays' in request.resource.data) || (request.resource.data.holidays is list && request.resource.data.holidays.size() <= 60))
         && (!('holidayDates' in request.resource.data) || (request.resource.data.holidayDates is list && request.resource.data.holidayDates.size() <= 60));
+    }
+
+    // ---------- messages, reminders and meetings (bell icon) ----------
+    function myBatch() { return get(studentPath(request.auth.uid)).data.get('batch', ''); }
+    match /messages/{id} {
+      allow read: if isStaff()
+        || (signedIn() && exists(studentPath(request.auth.uid)) && (
+             resource.data.audience in ['students', 'everyone']
+             || (resource.data.audience == 'student' && resource.data.uid == request.auth.uid)
+             || (resource.data.audience == 'batch' && resource.data.batch == myBatch())));
+      allow create: if canPublish()
+        && request.resource.data.keys().hasOnly(['kind', 'title', 'body', 'audience', 'batch', 'uid', 'meetDate', 'meetTime', 'place', 'link', 'by', 'at'])
+        && request.resource.data.kind in ['message', 'parents_meeting', 'trainers_meeting', 'reminder']
+        && (request.resource.data.kind != 'trainers_meeting' || isAdmin())
+        && request.resource.data.audience in ['students', 'batch', 'student', 'staff', 'everyone']
+        && request.resource.data.title is string && request.resource.data.title.size() >= 3 && request.resource.data.title.size() <= 120
+        && shortText(request.resource.data, 'body', 2000) && shortText(request.resource.data, 'batch', 40) && shortText(request.resource.data, 'uid', 128)
+        && shortText(request.resource.data, 'meetDate', 10) && shortText(request.resource.data, 'meetTime', 5) && shortText(request.resource.data, 'place', 120)
+        && (!('link' in request.resource.data) || (request.resource.data.link is string && request.resource.data.link.size() <= 300 && request.resource.data.link.matches('^https://[^ ]+$')))
+        && request.resource.data.by == myEmail() && request.resource.data.at == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() || (canPublish() && resource.data.by == myEmail());
+      match /rsvp/{uid} {
+        allow read: if isStaff() || isMe(uid);
+        allow create, update: if isMe(uid)
+          && request.resource.data.keys().hasOnly(['name', 'studentId', 'answer', 'at'])
+          && request.resource.data.answer in ['yes', 'no', 'maybe']
+          && request.resource.data.name is string && request.resource.data.name.size() <= 80
+          && request.resource.data.studentId is string && request.resource.data.studentId.size() <= 30
+          && request.resource.data.at == request.time;
+        allow delete: if isMe(uid) || isAdmin();
+      }
+    }
+
+    // ---------- Autopilot status (written only by the Autopilot server job) ----------
+    match /autopilot/{id} {
+      allow read: if isAdmin();
+      allow write: if false;
     }
 
     // ---------- activity log: staff add entries; nobody can change or delete them ----------

@@ -1,0 +1,192 @@
+// Real Firestore security-rules tests (Firebase emulator). Run by .github/workflows/tests.yml
+import { readFileSync } from "node:fs";
+import { initializeTestEnvironment, assertSucceeds, assertFails } from "@firebase/rules-unit-testing";
+import { doc, getDoc, setDoc, updateDoc, deleteDoc, addDoc, collection, getDocs, query, where, serverTimestamp } from "firebase/firestore";
+
+const env = await initializeTestEnvironment({ projectId: "demo-dsf", firestore: { rules: readFileSync("firestore.rules", "utf8"), host: "127.0.0.1", port: 8080 } });
+const results = [];
+async function t(name, fn) {
+  try { await fn(); results.push(["PASS", name]); }
+  catch (e) { results.push(["FAIL", name + " — " + String(e && e.message || e).split("\n")[0].slice(0, 220)]); }
+}
+const istDay = (d = new Date()) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(d);
+const TODAY = istDay(), YEST = istDay(new Date(Date.now() - 86400000));
+const as = (uid, email) => env.authenticatedContext(uid, { email, email_verified: true }).firestore();
+const ADM = () => as("adm", "admin@gmail.com"), TRN = () => as("trn", "coach@gmail.com"), STU = () => as("stu1", "kid@gmail.com");
+const NEW = () => as("new1", "new@gmail.com"), OLD = () => as("old1", "old@gmail.com"), X = () => as("x", "x@gmail.com"), ANON = () => env.unauthenticatedContext().firestore();
+const PHOTO = "data:image/jpeg;base64," + "A".repeat(400);
+const app = (o = {}) => Object.assign({ name: "NEW KID", dob: "2015-03-14", gender: "Male", phone: "9830012345", emergency: "9830012346", program: "Novice Training", batch: "Morning 6:00 AM",
+  blood: "O+", guardian: "Rina Das", address: "12 NABAPALLY ROAD", photo: PHOTO, consent: true, guardianConsent: true, email: "new@gmail.com", mother: "Mita", po: "Nabapally", ps: "Barasat",
+  dist: "North 24 Parganas", pin: "700126", resi: "", height: "120", weight: "25", level: "Novice", occupation: "Teacher", proofType: "Birth certificate",
+  status: "applied", createdAt: serverTimestamp(), updatedAt: serverTimestamp() }, o);
+
+// ---------- seed (rules off)
+async function seed() {
+  await env.clearFirestore();
+  await env.withSecurityRulesDisabled(async (c) => {
+    const d = c.firestore();
+    await setDoc(doc(d, "staff/admin@gmail.com"), { name: "Raja Admin", role: "admin", active: true });
+    await setDoc(doc(d, "staff/coach@gmail.com"), { name: "Coach", role: "trainer", active: true });
+    await setDoc(doc(d, "students/stu1"), Object.assign(app({ status: "active", studentId: "DSF-2026-0001", name: "AARAV DAS" }), { createdAt: new Date(), updatedAt: new Date() }));
+    await setDoc(doc(d, "students/old1"), Object.assign(app({ status: "inactive", studentId: "DSF-2025-0009", name: "OLD SWIMMER", email: "old@gmail.com" }), { createdAt: new Date(), updatedAt: new Date() }));
+    await setDoc(doc(d, "roster/stu1"), { name: "AARAV DAS", studentId: "DSF-2026-0001", program: "Novice Training", batch: "Morning 6:00 AM", status: "active" });
+    await setDoc(doc(d, "kiosk/current"), { code: "abcdefghjkmnpqrstu", at: new Date(), by: "admin@gmail.com" });
+    await setDoc(doc(d, "settings/checkin"), { lat: 22.72585, lng: 88.47625, acc: 5 });
+    await setDoc(doc(d, "settings/portal"), { admissionsOpen: true, checkinOpen: true, trainersPublish: true });
+    await setDoc(doc(d, "cert_public/DSF-C-2026-0001-ABCDEF"), { name: "AARAV DAS", title: "Novice", status: "valid" });
+    await setDoc(doc(d, "messages/m_all"), { kind: "message", audience: "students", title: "Hello all", by: "admin@gmail.com", at: new Date() });
+    await setDoc(doc(d, "messages/m_batch"), { kind: "message", audience: "batch", batch: "Morning 6:00 AM", title: "Morning batch", by: "admin@gmail.com", at: new Date() });
+    await setDoc(doc(d, "messages/m_other_batch"), { kind: "message", audience: "batch", batch: "Night 8:00 PM", title: "Night batch", by: "admin@gmail.com", at: new Date() });
+    await setDoc(doc(d, "messages/m_me"), { kind: "fee", audience: "student", uid: "stu1", title: "Fee", by: "autopilot", at: new Date() });
+    await setDoc(doc(d, "messages/m_you"), { kind: "fee", audience: "student", uid: "old1", title: "Fee", by: "autopilot", at: new Date() });
+    await setDoc(doc(d, "messages/m_staff"), { kind: "trainers_meeting", audience: "staff", title: "Trainers", by: "admin@gmail.com", at: new Date() });
+    await setDoc(doc(d, "autopilot/status"), { lastRun: new Date(), ok: true });
+    await setDoc(doc(d, "audit/a1"), { at: new Date(), by: "admin@gmail.com", action: "x", target: "", detail: "" });
+  });
+}
+await seed();
+
+// ---------- students & applications
+await t("new student can submit a complete admission form", () => assertSucceeds(setDoc(doc(NEW(), "students/new1"), app())));
+await t("under-5 application is refused", async () => { await env.withSecurityRulesDisabled((c) => deleteDoc(doc(c.firestore(), "students/new1"))); await assertFails(setDoc(doc(NEW(), "students/new1"), app({ dob: istDay(new Date(Date.now() - 3 * 365 * 86400000)) }))); });
+await t("application without age-proof type is refused", () => assertFails(setDoc(doc(NEW(), "students/new1"), app({ proofType: "Ration card" }))));
+await t("application with bad pin code is refused", () => assertFails(setDoc(doc(NEW(), "students/new1"), app({ pin: "12" }))));
+await t("nobody can apply while admissions are closed", async () => {
+  await env.withSecurityRulesDisabled((c) => updateDoc(doc(c.firestore(), "settings/portal"), { admissionsOpen: false }));
+  await assertFails(setDoc(doc(NEW(), "students/new1"), app()));
+  await env.withSecurityRulesDisabled((c) => updateDoc(doc(c.firestore(), "settings/portal"), { admissionsOpen: true }));
+});
+await t("a student can't make themself active", () => assertFails(setDoc(doc(as("new2", "n2@gmail.com"), "students/new2"), app({ status: "active", email: "n2@gmail.com" }))));
+await t("a student can't read another student", () => assertFails(getDoc(doc(X(), "students/stu1"))));
+await t("a student can read their own record", () => assertSucceeds(getDoc(doc(STU(), "students/stu1"))));
+await t("an active student can't change their program", () => assertFails(updateDoc(doc(STU(), "students/stu1"), { program: "Advance Training", updatedAt: serverTimestamp() })));
+await t("an active student can update their phone", () => assertSucceeds(updateDoc(doc(STU(), "students/stu1"), { phone: "9830099999", updatedAt: serverTimestamp() })));
+await t("trainers can't read student contact details", () => assertFails(getDoc(doc(TRN(), "students/stu1"))));
+await t("trainers can read the roster", () => assertSucceeds(getDoc(doc(TRN(), "roster/stu1"))));
+await t("a student can't list all students", () => assertFails(getDocs(collection(STU(), "students"))));
+await t("admin can list students", () => assertSucceeds(getDocs(collection(ADM(), "students"))));
+
+// ---------- re-admission
+await t("a former student can ask for re-admission", () => assertSucceeds(updateDoc(doc(OLD(), "students/old1"), { status: "readmit", readmitProgram: "Advance Training", readmitBatch: "Night 8:00 PM", readmitAt: serverTimestamp(), consent: true, phone: "9830077777", updatedAt: serverTimestamp() })));
+await t("…and cancel the request", () => assertSucceeds(updateDoc(doc(OLD(), "students/old1"), { status: "inactive", updatedAt: serverTimestamp() })));
+await t("a former student can't re-activate themself", () => assertFails(updateDoc(doc(OLD(), "students/old1"), { status: "active", updatedAt: serverTimestamp() })));
+await t("re-admission can't change the Student ID", () => assertFails(updateDoc(doc(OLD(), "students/old1"), { status: "readmit", studentId: "DSF-2026-9999", readmitAt: serverTimestamp(), consent: true, updatedAt: serverTimestamp() })));
+
+// ---------- age proof
+const PROOF = { type: "Aadhaar card", mime: "image/jpeg", name: "a.jpg", data: "data:image/jpeg;base64," + "B".repeat(500), at: serverTimestamp() };
+await t("an applicant can upload their age proof", () => assertSucceeds(setDoc(doc(NEW(), "proofs/new1"), PROOF)));
+await t("an age proof must be an image or PDF", () => assertFails(setDoc(doc(NEW(), "proofs/new1"), Object.assign({}, PROOF, { mime: "text/html", data: "data:text/html;base64,AAAA" }))));
+await t("nobody else can read an age proof", () => assertFails(getDoc(doc(X(), "proofs/new1"))));
+await t("trainers can't read age proofs", () => assertFails(getDoc(doc(TRN(), "proofs/new1"))));
+await t("admin can read age proofs", () => assertSucceeds(getDoc(doc(ADM(), "proofs/new1"))));
+await t("an active student can't replace their age proof", () => assertFails(setDoc(doc(STU(), "proofs/stu1"), PROOF)));
+
+// ---------- payments
+const PAY = (o = {}) => Object.assign({ uid: "stu1", name: "AARAV DAS", studentId: "DSF-2026-0001", purpose: "Subscription", items: { Subscription: 800 }, amount: 800, method: "upi", utr: "431234567890", status: "pending", createdAt: serverTimestamp() }, o);
+await t("a student can submit a UPI payment", () => assertSucceeds(setDoc(doc(STU(), "payments/upi_431234567890"), PAY())));
+await t("the same UTR can't be submitted twice", () => assertFails(setDoc(doc(STU(), "payments/upi_431234567890"), PAY())));
+await t("payment id must match the UTR", () => assertFails(setDoc(doc(STU(), "payments/upi_431234567899"), PAY({ utr: "431234567891" }))));
+await t("UTR must be 12 digits", () => assertFails(setDoc(doc(STU(), "payments/upi_12345"), PAY({ utr: "12345" }))));
+await t("unknown fee head is refused", () => assertFails(setDoc(doc(STU(), "payments/upi_431234567892"), PAY({ utr: "431234567892", items: { Bonus: 5 } }))));
+await t("a student can't mark a payment as verified", () => assertFails(setDoc(doc(STU(), "payments/upi_431234567893"), PAY({ utr: "431234567893", status: "verified" }))));
+await t("a student can't verify their own payment later", () => assertFails(updateDoc(doc(STU(), "payments/upi_431234567890"), { status: "verified" })));
+await t("someone else can't read the payment", () => assertFails(getDoc(doc(X(), "payments/upi_431234567890"))));
+await t("admin can verify a payment", () => assertSucceeds(updateDoc(doc(ADM(), "payments/upi_431234567890"), { status: "verified", billNo: 366 })));
+
+// ---------- attendance (fixed QR, 20 m, today, holidays, switch)
+const ATT = (o = {}) => Object.assign({ uid: "stu1", name: "AARAV DAS", studentId: "DSF-2026-0001", program: "Novice Training", batch: "Morning 6:00 AM", day: TODAY, code: "abcdefghjkmnpqrstu", at: serverTimestamp(), lat: 22.72586, lng: 88.47626, acc: 6, method: "qr" }, o);
+await t("check-in 50 m away is refused", () => assertFails(setDoc(doc(STU(), "attendance/stu1_" + TODAY), ATT({ lat: 22.7263 }))));
+await t("check-in with a wrong QR code is refused", () => assertFails(setDoc(doc(STU(), "attendance/stu1_" + TODAY), ATT({ code: "wrongwrongwrongwrong" }))));
+await t("check-in for another day is refused", () => assertFails(setDoc(doc(STU(), "attendance/stu1_" + YEST), ATT({ day: YEST }))));
+await t("check-in is refused while QR check-in is switched off", async () => {
+  await env.withSecurityRulesDisabled((c) => updateDoc(doc(c.firestore(), "settings/portal"), { checkinOpen: false }));
+  await assertFails(setDoc(doc(STU(), "attendance/stu1_" + TODAY), ATT()));
+  await env.withSecurityRulesDisabled((c) => updateDoc(doc(c.firestore(), "settings/portal"), { checkinOpen: true }));
+});
+await t("check-in is refused on a pool holiday", async () => {
+  await env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), "public/site"), { holidayDates: [TODAY], holidays: [TODAY + " Test"] }));
+  await assertFails(setDoc(doc(STU(), "attendance/stu1_" + TODAY), ATT()));
+  await env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), "public/site"), { holidayDates: [], holidays: [] }));
+});
+await t("an inactive student can't check in", () => assertFails(setDoc(doc(OLD(), "attendance/old1_" + TODAY), ATT({ uid: "old1" }))));
+await t("an active student within 20 m checks in", () => assertSucceeds(setDoc(doc(STU(), "attendance/stu1_" + TODAY), ATT())));
+await t("a second check-in the same day is refused", () => assertFails(setDoc(doc(STU(), "attendance/stu1_" + TODAY), ATT())));
+await t("a trainer can mark a student present by hand", () => assertSucceeds(setDoc(doc(TRN(), "attendance/old1_" + TODAY), { uid: "old1", name: "OLD", studentId: "", program: "", batch: "", day: TODAY, at: serverTimestamp(), method: "manual", markedBy: "coach@gmail.com" })));
+await t("a trainer can't mark attendance in someone else's name", () => assertFails(setDoc(doc(TRN(), "attendance/x_" + TODAY), { uid: "x", name: "X", studentId: "", program: "", batch: "", day: TODAY, at: serverTimestamp(), method: "manual", markedBy: "admin@gmail.com" })));
+await t("students can't read the QR code", () => assertFails(getDoc(doc(STU(), "kiosk/current"))));
+await t("trainers can't replace the QR code", () => assertFails(setDoc(doc(TRN(), "kiosk/current"), { code: "zzzzzzzzzzzzzzzzzz", at: serverTimestamp() })));
+await t("admin can replace the QR code", () => assertSucceeds(setDoc(doc(ADM(), "kiosk/current"), { code: "zzzzzzzzzzzzzzzzzz", at: serverTimestamp(), by: "admin@gmail.com" })));
+
+// ---------- messages, meetings, RSVP
+await t("a student reads messages for all students", () => assertSucceeds(getDocs(query(collection(STU(), "messages"), where("audience", "in", ["students", "everyone"])))));
+await t("a student reads messages for their batch", () => assertSucceeds(getDocs(query(collection(STU(), "messages"), where("audience", "==", "batch"), where("batch", "==", "Morning 6:00 AM")))));
+await t("a student can't read another batch's messages", () => assertFails(getDocs(query(collection(STU(), "messages"), where("audience", "==", "batch"), where("batch", "==", "Night 8:00 PM")))));
+await t("a student reads their own reminders", () => assertSucceeds(getDocs(query(collection(STU(), "messages"), where("audience", "==", "student"), where("uid", "==", "stu1")))));
+await t("a student can't read someone else's reminders", () => assertFails(getDoc(doc(STU(), "messages/m_you"))));
+await t("a student can't read staff messages", () => assertFails(getDoc(doc(STU(), "messages/m_staff"))));
+await t("a stranger can't read student messages", () => assertFails(getDoc(doc(X(), "messages/m_all"))));
+await t("admin can call a parents' meeting", () => assertSucceeds(addDoc(collection(ADM(), "messages"), { kind: "parents_meeting", audience: "students", title: "Parents meeting", body: "Annual meet", meetDate: TODAY, meetTime: "10:00", place: "Pool", by: "admin@gmail.com", at: serverTimestamp() })));
+await t("a meeting link must be https", () => assertFails(addDoc(collection(ADM(), "messages"), { kind: "parents_meeting", audience: "students", title: "Parents meeting", link: "javascript:alert(1)", by: "admin@gmail.com", at: serverTimestamp() })));
+await t("a trainer can't call a trainers' meeting", () => assertFails(addDoc(collection(TRN(), "messages"), { kind: "trainers_meeting", audience: "staff", title: "Meeting", by: "coach@gmail.com", at: serverTimestamp() })));
+await t("nobody can send in someone else's name", () => assertFails(addDoc(collection(TRN(), "messages"), { kind: "message", audience: "students", title: "Hello", by: "admin@gmail.com", at: serverTimestamp() })));
+await t("students can't send messages", () => assertFails(addDoc(collection(STU(), "messages"), { kind: "message", audience: "students", title: "Hello", by: "kid@gmail.com", at: serverTimestamp() })));
+await t("messages can't be edited afterwards", () => assertFails(updateDoc(doc(ADM(), "messages/m_all"), { title: "Changed" })));
+await t("a student can reply to a meeting", () => assertSucceeds(setDoc(doc(STU(), "messages/m_all/rsvp/stu1"), { name: "AARAV DAS", studentId: "DSF-2026-0001", answer: "yes", at: serverTimestamp() })));
+await t("a student can't reply for someone else", () => assertFails(setDoc(doc(STU(), "messages/m_all/rsvp/old1"), { name: "X", studentId: "", answer: "no", at: serverTimestamp() })));
+await t("staff can see the replies", () => assertSucceeds(getDocs(collection(ADM(), "messages/m_all/rsvp"))));
+
+// ---------- settings, sessions, website, autopilot, audit
+await t("settings values are validated", () => assertFails(setDoc(doc(ADM(), "settings/portal"), { staffIdleMin: 999 }, { merge: true })));
+await t("Autopilot settings are validated", () => assertFails(setDoc(doc(ADM(), "settings/autopilot"), { feeDay: 31 })));
+await t("admin can save Autopilot settings", () => assertSucceeds(setDoc(doc(ADM(), "settings/autopilot"), { enabled: true, feeDay: 5, graceDays: 7, proofDays: 30 })));
+await t("trainers can't change settings", () => assertFails(setDoc(doc(TRN(), "settings/fees"), { admission: 1 })));
+await t("students can read fees", () => assertSucceeds(getDoc(doc(STU(), "settings/portal"))));
+await t("anyone can read the public website info", () => assertSucceeds(getDoc(doc(ANON(), "public/site"))));
+await t("website info refuses unsafe links", () => assertFails(setDoc(doc(ADM(), "public/site"), { bannerLink: "https://evil.example" }, { merge: true })));
+await t("visitors can't change the website info", () => assertFails(setDoc(doc(ANON(), "public/site"), { banner: "hacked" })));
+await t("admin can open a session", () => assertSucceeds(setDoc(doc(ADM(), "sessions/S2026-12"), { name: "Session 2027", start: "2026-12-01", months: 6, end: "2027-05-31", status: "open" })));
+await t("trainers can't open a session", () => assertFails(setDoc(doc(TRN(), "sessions/S2027-01"), { name: "X", start: "2027-01-01", months: 6, end: "2027-06-30", status: "open" })));
+await t("only admins see Autopilot status", async () => { await assertSucceeds(getDoc(doc(ADM(), "autopilot/status"))); await assertFails(getDoc(doc(TRN(), "autopilot/status"))); });
+await t("nobody can fake Autopilot status from a browser", () => assertFails(setDoc(doc(ADM(), "autopilot/status"), { ok: true })));
+await t("staff can add to the activity log in their own name", () => assertSucceeds(addDoc(collection(TRN(), "audit"), { at: serverTimestamp(), by: "coach@gmail.com", action: "Signed in", target: "", detail: "" })));
+await t("the activity log can't be forged", () => assertFails(addDoc(collection(TRN(), "audit"), { at: serverTimestamp(), by: "admin@gmail.com", action: "x", target: "", detail: "" })));
+await t("the activity log can't be edited or deleted", async () => { await assertFails(updateDoc(doc(ADM(), "audit/a1"), { action: "y" })); await assertFails(deleteDoc(doc(ADM(), "audit/a1"))); });
+await t("trainers can't read the activity log", () => assertFails(getDocs(collection(TRN(), "audit"))));
+
+// ---------- staff, certificates, notices, misc
+await t("an admin can't demote themself", () => assertFails(updateDoc(doc(ADM(), "staff/admin@gmail.com"), { role: "trainer" })));
+await t("admin can add a trainer", () => assertSucceeds(setDoc(doc(ADM(), "staff/new@gmail.com"), { name: "New Coach", role: "trainer", active: true })));
+await t("a trainer can edit their own name", () => assertSucceeds(updateDoc(doc(TRN(), "staff/coach@gmail.com"), { name: "Coach Sen" })));
+await t("a trainer can't make themself admin", () => assertFails(updateDoc(doc(TRN(), "staff/coach@gmail.com"), { role: "admin" })));
+await t("unverified email can't act as staff", () => assertFails(getDocs(collection(env.authenticatedContext("adm2", { email: "admin@gmail.com", email_verified: false }).firestore(), "roster"))));
+await t("anyone can verify a certificate by number", () => assertSucceeds(getDoc(doc(ANON(), "cert_public/DSF-C-2026-0001-ABCDEF"))));
+await t("nobody can list certificates publicly", () => assertFails(getDocs(collection(ANON(), "cert_public"))));
+await t("visitors can read notices", () => assertSucceeds(getDocs(collection(ANON(), "notices"))));
+await t("trainers can't post when publishing is off", async () => {
+  await env.withSecurityRulesDisabled((c) => updateDoc(doc(c.firestore(), "settings/portal"), { trainersPublish: false }));
+  await assertFails(addDoc(collection(TRN(), "notices"), { title: "Hi", text: "x", important: false, by: "coach@gmail.com", createdAt: serverTimestamp() }));
+});
+await t("unknown collections are closed", () => assertFails(setDoc(doc(ADM(), "hacker/x"), { a: 1 })));
+
+// ---------- applicant's normal steps (must stay inside Firestore's evaluation limits)
+await t("an applicant can edit their admission form", async () => {
+  await env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), "students/app1"), Object.assign(app({ email: "a1@gmail.com" }), { createdAt: new Date(), updatedAt: new Date() })));
+  await assertSucceeds(updateDoc(doc(as("app1", "a1@gmail.com"), "students/app1"), { address: "NEW ADDRESS ROAD", batch: "Night 8:00 PM", updatedAt: serverTimestamp() }));
+});
+await t("an applicant pays the admission fee (payment + status together)", async () => {
+  const d = as("app1", "a1@gmail.com");
+  const { writeBatch } = await import("firebase/firestore");
+  const b = writeBatch(d);
+  b.set(doc(d, "payments/upi_431234567800"), { uid: "app1", name: "NEW KID", studentId: "", purpose: "Admission Fees", items: { "Admission Fees": 1500 }, amount: 1500, method: "upi", utr: "431234567800", status: "pending", createdAt: serverTimestamp() });
+  b.update(doc(d, "students/app1"), { status: "fee_submitted", updatedAt: serverTimestamp() });
+  await assertSucceeds(b.commit());
+});
+await t("a student can ask for their data to be deleted", () => assertSucceeds(updateDoc(doc(STU(), "students/stu1"), { deleteRequested: true, deleteRequestedAt: serverTimestamp() })));
+await t("a student can download their own attendance", () => assertSucceeds(getDocs(query(collection(STU(), "attendance"), where("uid", "==", "stu1")))));
+await t("a student can list their own payments", () => assertSucceeds(getDocs(query(collection(STU(), "payments"), where("uid", "==", "stu1")))));
+
+await env.cleanup();
+const fails = results.filter((r) => r[0] === "FAIL");
+const out = results.map((r) => r.join("  ")).join("\n") + `\n\nRULES: ${results.length - fails.length} passed, ${fails.length} failed\n`;
+console.log(out);
+import("node:fs").then((fs) => { fs.appendFileSync("test-results.txt", out); process.exit(fails.length ? 1 : 0); });

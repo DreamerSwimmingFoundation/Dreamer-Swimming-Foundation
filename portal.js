@@ -260,13 +260,15 @@ function signInView() {
       ${KIND === "admin" ? `<label class="keep"><input type="checkbox" id="keepIn"> Keep me signed in on this device <span class="hint">(only on your own phone or computer)</span></label>` : ""}
       <p class="form-note small">We only use your Google name and email to sign you in. See our <a href="privacy.html">Privacy policy</a>.</p>
     </div>`;
+  // staff: signed out when the browser closes, unless "Keep me signed in" is ticked.
+  // Set here (not on click) so the Google popup opens immediately and isn't blocked.
+  const persist = () => { if (KIND === "admin" && F.setPersistence) F.setPersistence(auth, $("#keepIn") && $("#keepIn").checked ? F.browserLocalPersistence : F.browserSessionPersistence).catch(() => {}); };
+  persist(); if ($("#keepIn")) $("#keepIn").onchange = persist;
   $("#gSignIn").onclick = async (ev) => {
+    const btn = ev.currentTarget;   // read before any await: currentTarget is cleared afterwards
     const p = new F.GoogleAuthProvider(); p.setCustomParameters({ prompt: "select_account" });
     blockedMsg = "";
-    try {
-      if (KIND === "admin" && F.setPersistence) await F.setPersistence(auth, $("#keepIn") && $("#keepIn").checked ? F.browserLocalPersistence : F.browserSessionPersistence);
-      await busy(ev.currentTarget, "Opening Google…", () => F.signInWithPopup(auth, p));
-    }
+    try { await busy(btn, "Opening Google…", () => F.signInWithPopup(auth, p)); }
     catch (e) { formError($(".signin-card"), errText(e)); }
   };
 }
@@ -279,7 +281,7 @@ function accountBar(extra = "", name = null, isNew = false) {
   const key = "dsf_welcomed_" + user.uid;
   try { if (!sessionStorage.getItem(key)) { sessionStorage.setItem(key, "1"); setTimeout(() => toast(hello + "!"), 50); } } catch (e) { /* private mode */ }
   return `<div class="account-bar"><span class="acc-who">${user.photoURL ? `<img src="${esc(user.photoURL)}" alt="" referrerpolicy="no-referrer">` : ""}<span><b class="hello">${esc(hello)}</b><small>${esc(user.email || "")}</small></span></span>
-    <span class="acc-actions">${extra}<button type="button" class="btn btn-outline btn-sm" data-signout>Sign out</button></span></div>`;
+    <span class="acc-actions">${bellHtml()}${extra}<button type="button" class="btn btn-outline btn-sm" data-signout>Sign out</button></span></div>`;
 }
 function wireSignOut() {
   $$("[data-signout]").forEach((b) => (b.onclick = async () => { try { sessionStorage.removeItem("dsf_welcomed_" + user.uid); } catch (e) { /* ignore */ } setRole(null); await F.signOut(auth); if (location.search.includes("from=staff")) history.replaceState(null, "", location.pathname); }));
@@ -340,13 +342,14 @@ function renderStudent(view) {
   const notStaffNote = "";
   let body = "";
   if (!me && !S.portal.admissionsOpen) body = `<div class="form-card wide"><h3>Admissions are closed right now</h3><p class="form-note">${esc(S.portal.admissionsNote || "New admissions will open again soon.")}</p><p class="form-note">For any question, call or WhatsApp us on <a href="tel:+918777292030">+91 87772 92030</a>.</p></div>`;
+  else if (view === "readmit" && me && me.status === "inactive") body = readmitForm(me);
   else if (view === "edit" || !me) body = applicationForm(me);
   else if (me.status === "applied") body = feeStep();
   else if (me.status === "fee_submitted") body = waitingStep();
   else if (me.status === "rejected") body = rejectedStep();
   else body = dashboard();
   root.innerHTML = accountBar(staffLink, me ? me.name : null, !me) + notStaffNote + body;
-  wireSignOut();
+  wireSignOut(); if (me) wireInbox(); else { const b = $("#bell"); if (b) b.remove(); }
   $$("[data-admform]").forEach((b) => (b.onclick = () => busy(b, "Preparing…", async () => {
     const pays = await myList("payments").catch(() => []);
     await admissionFormPdf(S.me, admissionBill(pays));
@@ -365,6 +368,7 @@ function renderStudent(view) {
     });
     wirePayForm("adm2", "admission", async (pay, ref) => { await F.setDoc(ref, pay); toast("Payment details submitted."); await studentPortal(); });
   }
+  else if (view === "readmit" && me.status === "inactive") wireReadmit();
   else wireDashboard();
 }
 
@@ -661,9 +665,46 @@ async function loadMyPayments() {
 }
 
 // ---------- dashboard
+
+// ---------- re-admission form (inactive students)
+function readmitForm(me) {
+  return `<form class="form-card wide adm-form" id="rdForm" novalidate>
+    <div class="adm-head"><span class="adm-tag">Re-admission</span><h3>${esc(me.name)} · ${esc(me.studentId || "")}</h3><p class="form-note">Update anything that has changed. Name and date of birth stay as on your first admission form.</p></div>
+    <div class="form-grid">
+      <div class="field"><label for="r_program">Program</label><select id="r_program">${opts(PROGRAMS, me.program)}</select></div>
+      <div class="field"><label for="r_batch">Preferred batch</label><select id="r_batch">${opts(BATCHES, me.batch, "No preference")}</select></div>
+      <div class="field"><label for="r_phone">Mobile No. (WhatsApp) *</label><input id="r_phone" type="tel" inputmode="numeric" maxlength="14" value="${esc(me.phone || "")}"></div>
+      <div class="field"><label for="r_emerg">Emergency contact No. *</label><input id="r_emerg" type="tel" inputmode="numeric" maxlength="14" value="${esc(me.emergency || "")}"></div>
+      <div class="field"><label for="r_guardian">Father's / Guardian name</label><input id="r_guardian" maxlength="80" value="${esc(me.guardian || "")}"></div>
+      <div class="field"><label for="r_occ">Parents' occupation</label><input id="r_occ" maxlength="80" value="${esc(me.occupation || "")}"></div>
+      <div class="field full"><label for="r_addr">Postal address</label><textarea id="r_addr" class="caps" rows="2" maxlength="300">${esc(me.address || "")}</textarea></div>
+      <div class="field"><label for="r_height">Height (cm)</label><input id="r_height" inputmode="decimal" maxlength="10" value="${esc(me.height || "")}"></div>
+      <div class="field"><label for="r_weight">Weight (kg)</label><input id="r_weight" inputmode="decimal" maxlength="10" value="${esc(me.weight || "")}"></div>
+      <div class="field full check"><label><input type="checkbox" id="r_consent"> <span>I confirm these details and accept the declaration of the admission form again. *</span></label></div>
+    </div>
+    <div class="cta-row"><button class="btn btn-coral" type="submit">Send re-admission request</button><button type="button" class="btn btn-outline" id="rdCancel">Cancel</button></div></form>`;
+}
+function wireReadmit() {
+  const f = $("#rdForm"); if (!f) return;
+  $("#rdCancel").onclick = () => renderStudent();
+  f.addEventListener("submit", async (ev) => {
+    ev.preventDefault(); formError(f, "");
+    const v = (id) => $(id).value.trim();
+    const d = { phone: normPhone(v("#r_phone")), emergency: normPhone(v("#r_emerg")), guardian: v("#r_guardian"), occupation: v("#r_occ"), address: v("#r_addr").toUpperCase(),
+      height: v("#r_height"), weight: v("#r_weight"), readmitProgram: v("#r_program"), readmitBatch: v("#r_batch"), consent: true, status: "readmit", readmitAt: F.serverTimestamp(), updatedAt: F.serverTimestamp() };
+    if (!/^[6-9]\d{9}$/.test(d.phone)) { $("#r_phone").focus(); return formError(f, "Please enter a valid 10-digit mobile number."); }
+    if (!/^[6-9]\d{9}$/.test(d.emergency)) { $("#r_emerg").focus(); return formError(f, "Please enter a valid emergency contact number."); }
+    if (!$("#r_consent").checked) return formError(f, "Please confirm your details and accept the declaration.");
+    try { await busy(f.querySelector("[type=submit]"), "Sending…", () => F.updateDoc(F.doc(db, "students", user.uid), d)); toast("Re-admission request sent."); await studentPortal(); }
+    catch (e) { formError(f, String(e.code || "").includes("permission-denied") ? "Re-admissions are closed right now. Please contact the office." : errText(e)); }
+  });
+}
+
 function dashboard() {
   const me = S.me;
   return `
+    ${me.status === "inactive" && S.portal.admissionsOpen ? `<section class="form-card wide readmit-cta"><div><h3>Come back for ${sessionOpen(S.session) ? esc(S.session.name) : "the new session"}</h3><p class="form-note">Re-admission keeps your Student ID (${esc(me.studentId || "")}), attendance history and certificates. Check your details, choose a batch and send the request.</p></div><button type="button" class="btn btn-coral" id="readmitGo">Apply for re-admission</button></section>` : ""}
+    ${me.status === "readmit" ? `<section class="form-card wide readmit-cta"><div><h3>Re-admission requested</h3><p class="form-note">Sent ${fmtDate(me.readmitAt)} · ${esc(me.readmitProgram || me.program)} · ${esc(me.readmitBatch || "any batch")}. Pay the re-admission fee below (Pay a fee → Admission Fees); the office will confirm.</p></div><button type="button" class="btn btn-outline btn-sm" id="readmitCancel">Cancel request</button></section>` : ""}
     ${me.status === "inactive" ? `<p class="callout warn">Your membership is inactive${me.session && S.session && me.session !== S.session.id ? " (your last session has ended)" : ""}. ${sessionOpen(S.session) ? `<b>${esc(S.session.name)}</b> is open (${monthSpan(S.session.start, S.session.end)}). Contact the office or pay the subscription below to renew.` : "Contact the office to renew when the next session opens."}</p>` : ""}
     ${me.status === "active" && S.session ? `<p class="session-chip"><span>${esc(S.session.name)}</span> ${monthSpan(S.session.start, S.session.end)} · membership valid till ${fmtDate(me.validTill)}</p>` : ""}
     ${me.dob && me.dob.slice(5) === istDay().slice(5) ? `<div class="bday" role="status"><span class="bday-cake" aria-hidden="true">🎂</span><div><b>Happy birthday, ${esc(String(me.name).split(/\s+/)[0].charAt(0) + String(me.name).split(/\s+/)[0].slice(1).toLowerCase())}!</b><p>Everyone at Dreamer Swimming Foundation wishes you a wonderful year in the water.</p></div><span class="confetti" aria-hidden="true">${"<i></i>".repeat(14)}</span></div>` : ""}
@@ -696,6 +737,8 @@ function dashboard() {
 }
 
 async function wireDashboard() {
+  if ($("#readmitGo")) $("#readmitGo").onclick = () => renderStudent("readmit");
+  if ($("#readmitCancel")) $("#readmitCancel").onclick = (ev) => busy(ev.currentTarget, "…", () => F.updateDoc(F.doc(db, "students", user.uid), { status: "inactive", updatedAt: F.serverTimestamp() })).then(() => studentPortal()).catch((e) => toast(errText(e), "error"));
   const me = S.me;
   const logo = await loadImage("assets/dsf-logo.png").catch(() => null);
   const photo = safePhoto(me.photo) ? await loadImage(me.photo).catch(() => null) : null;
@@ -1111,6 +1154,75 @@ function attTable(rows, staffView) {
     `<tr><td data-l="Date"><b>${fmtDate(a.day)}</b></td><td data-l="Day">${WEEKDAY(a.day)}</td><td data-l="Time">${fmtTime(a.at)}</td><td data-l="Batch">${esc(a.batch || "—")}</td><td data-l="Arrival">${lateness(a)}</td><td data-l="How">${attHow(a, staffView)}</td></tr>`).join("")}</tbody></table></div>`;
 }
 
+
+// =====================================================================
+//  INBOX: messages, reminders and meetings (bell icon)
+// =====================================================================
+const MSG_KINDS = { message: "Message", parents_meeting: "Parents' meeting", trainers_meeting: "Trainers' meeting", reminder: "Reminder", fee: "Fee reminder", renewal: "Renewal", birthday: "Birthday" };
+const isMeeting = (m) => /_meeting$/.test(m.kind || "");
+async function myMessages() {
+  const q = (...w) => F.getDocs(F.query(F.collection(db, "messages"), ...w)).then((x) => x.docs.map((d) => Object.assign({ id: d.id }, d.data()))).catch(() => []);
+  let lists;
+  if (KIND === "admin") lists = [await q(F.where("audience", "in", ["staff", "everyone"]))];
+  else {
+    const me = S.me || {};
+    lists = await Promise.all([q(F.where("audience", "in", ["students", "everyone"])), q(F.where("audience", "==", "student"), F.where("uid", "==", user.uid)),
+      me.batch ? q(F.where("audience", "==", "batch"), F.where("batch", "==", me.batch)) : Promise.resolve([])]);
+  }
+  const seen = new Set(), out = [];
+  lists.flat().forEach((m) => { if (!seen.has(m.id)) { seen.add(m.id); out.push(m); } });
+  return out.sort(byNewest("at")).slice(0, 60);
+}
+const seenKey = () => "dsf_inbox_" + (user && user.uid);
+function bellHtml() { return `<button type="button" class="bell" id="bell" aria-label="Notifications"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22zm7-6V11a7 7 0 0 0-5-6.71V3.5a2 2 0 0 0-4 0v.79A7 7 0 0 0 5 11v5l-2 2v1h18v-1z"/></svg><span class="bell-n" hidden>0</span></button>`; }
+async function wireInbox() {
+  const bell = $("#bell"); if (!bell) return;
+  const msgs = await myMessages(); let last = 0;
+  try { last = +localStorage.getItem(seenKey()) || 0; } catch (e) { /* ignore */ }
+  const unread = msgs.filter((m) => (toDate(m.at) || 0) > last).length, n = $(".bell-n", bell);
+  n.hidden = !unread; n.textContent = unread > 9 ? "9+" : unread;
+  bell.setAttribute("aria-label", unread ? `Notifications, ${unread} new` : "Notifications");
+  bell.onclick = () => openInbox(msgs, last);
+  // a meeting today or tomorrow is shown on the dashboard too
+  const soon = msgs.filter((m) => isMeeting(m) && m.meetDate && m.meetDate >= istDay() && m.meetDate <= plusDays(istDay(), 1));
+  if (soon.length && $("#d-today")) $("#d-today").insertAdjacentHTML("beforebegin", soon.map((m) => `<p class="callout info meet-soon"><b>${esc(MSG_KINDS[m.kind])}${m.meetDate === istDay() ? " today" : " tomorrow"}</b> at ${esc(m.meetTime || "")} · ${esc(m.place || "")} — ${esc(m.title)} <button type="button" class="btn-link" data-inbox>Details</button></p>`).join(""));
+  $$("[data-inbox]").forEach((b) => (b.onclick = () => openInbox(msgs, last)));
+}
+const plusDays = (iso, n) => { const d = new Date(iso + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+function meetLine(m) {
+  if (!isMeeting(m)) return "";
+  return `<p class="meet-when"><b>${m.meetDate ? new Date(m.meetDate + "T12:00:00Z").toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }) : ""}${m.meetTime ? ", " + esc(fmt12(m.meetTime)) : ""}</b>${m.place ? " · " + esc(m.place) : ""}${/^https:\/\//.test(m.link || "") ? ` · <a href="${esc(m.link)}" target="_blank" rel="noopener">Join online</a>` : ""}</p>`;
+}
+const fmt12 = (t) => { const [h, mi] = String(t).split(":").map(Number); return isNaN(h) ? t : `${((h + 11) % 12) + 1}:${String(mi || 0).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`; };
+function icsFor(m) {
+  const d = m.meetDate.replace(/-/g, ""), [h, mi] = (m.meetTime || "10:00").split(":"), start = `${d}T${h.padStart(2, "0")}${(mi || "00").padStart(2, "0")}00`;
+  const endH = String(Math.min(23, +h + 1)).padStart(2, "0"), end = `${d}T${endH}${(mi || "00").padStart(2, "0")}00`;
+  const clean = (x) => String(x || "").replace(/[\\,;]/g, (c) => "\\" + c).replace(/\n/g, "\\n");
+  return ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Dreamer Swimming Foundation//EN", "BEGIN:VEVENT", `UID:${m.id}@dsf`, `DTSTAMP:${new Date().toISOString().replace(/[-:]/g, "").slice(0, 15)}Z`,
+    `DTSTART;TZID=Asia/Kolkata:${start}`, `DTEND;TZID=Asia/Kolkata:${end}`, `SUMMARY:${clean(m.title)}`, `LOCATION:${clean(m.place || m.link || "")}`, `DESCRIPTION:${clean(m.body)}`,
+    "BEGIN:VALARM", "TRIGGER:-PT2H", "ACTION:DISPLAY", "DESCRIPTION:Reminder", "END:VALARM", "END:VEVENT", "END:VCALENDAR"].join("\r\n");
+}
+async function openInbox(msgs, last) {
+  try { localStorage.setItem(seenKey(), String(Date.now())); } catch (e) { /* ignore */ }
+  const n = $(".bell-n"); if (n) n.hidden = true;
+  const mine = {};
+  await Promise.all(msgs.filter(isMeeting).map((m) => F.getDoc(F.doc(db, "messages", m.id, "rsvp", user.uid)).then((d) => { if (d.exists()) mine[m.id] = d.data().answer; }).catch(() => {})));
+  const dlg = modal(`<h3>Notifications</h3>${msgs.length ? msgs.map((m) => `<article class="msg ${(toDate(m.at) || 0) > last ? "new" : ""}" data-m="${esc(m.id)}">
+      <p class="msg-kind"><span class="badge ${isMeeting(m) ? "info" : m.kind === "fee" || m.kind === "renewal" ? "warn" : "muted"}">${esc(MSG_KINDS[m.kind] || "Message")}</span> <small>${fmtDate(m.at)}</small></p>
+      <h4>${esc(m.title)}</h4>${meetLine(m)}<p class="msg-body">${esc(m.body || "").replace(/\n/g, "<br>")}</p>
+      ${isMeeting(m) && m.meetDate >= istDay() ? `<div class="rsvp" role="group" aria-label="Will you attend?">${[["yes", "I'll attend"], ["maybe", "Maybe"], ["no", "Can't attend"]].map(([v, l]) => `<button type="button" class="btn btn-sm ${mine[m.id] === v ? "btn-solid" : "btn-outline"}" data-rsvp="${v}">${l}</button>`).join("")}<button type="button" class="btn-link" data-ics>Add to calendar</button></div>` : ""}
+    </article>`).join("") : `<p class="empty">No notifications yet.</p>`}`);
+  $$("[data-rsvp]", dlg).forEach((b) => (b.onclick = async () => {
+    const id = b.closest("[data-m]").dataset.m, me = S.me || {};
+    try {
+      await F.setDoc(F.doc(db, "messages", id, "rsvp", user.uid), { name: me.name || (A.staff && A.staff.name) || user.displayName || "", studentId: me.studentId || "", answer: b.dataset.rsvp, at: F.serverTimestamp() });
+      $$("[data-rsvp]", b.parentElement).forEach((x) => { x.classList.toggle("btn-solid", x === b); x.classList.toggle("btn-outline", x !== b); });
+      toast("Thanks, your reply was sent.");
+    } catch (e) { toast(errText(e), "error"); }
+  }));
+  $$("[data-ics]", dlg).forEach((b) => (b.onclick = () => { const m = msgs.find((x) => x.id === b.closest("[data-m]").dataset.m); download(`meeting-${m.meetDate}.ics`, new Blob([icsFor(m)], { type: "text/calendar" })); }));
+}
+
 // ---------- streaks, badges and next-batch countdown
 const BADGES = [[1, "First splash", "Your first session"], [10, "Water friend", "10 sessions"], [25, "Lane regular", "25 sessions"],
   [50, "Pool pro", "50 sessions"], [100, "Century swimmer", "100 sessions"]];
@@ -1323,8 +1435,8 @@ function verifyPage() {
 // =====================================================================
 const A = { staff: null, role: "", tab: "", students: null, payments: null, staffList: null, certs: null, roster: null };
 const TABS_ADMIN = [["overview", "Overview"], ["applications", "Applications"], ["payments", "Payments"], ["students", "Students"],
-  ["attendance", "Attendance"], ["certificates", "Certificates"], ["trainers", "Staff"], ["magazine", "Magazine"], ["notices", "Notices"], ["settings", "Settings"]];
-const TABS_TRAINER = [["attendance", "Attendance"], ["magazine", "Magazine"], ["notices", "Notices"]];
+  ["attendance", "Attendance"], ["messages", "Messages"], ["certificates", "Certificates"], ["trainers", "Staff"], ["magazine", "Magazine"], ["notices", "Notices"], ["settings", "Settings"]];
+const TABS_TRAINER = [["attendance", "Attendance"], ["messages", "Messages"], ["magazine", "Magazine"], ["notices", "Notices"]];
 const trainerTabs = () => (A.portal && A.portal.trainersPublish === false ? TABS_TRAINER.slice(0, 1) : TABS_TRAINER);
 
 
@@ -1363,7 +1475,7 @@ async function staffPortal() {
   A.tab = tabs.some((t) => t[0] === want) ? want : tabs[0][0];
   root.innerHTML = accountBar(`<span class="badge ${A.role === "admin" ? "ok" : "info"}">${A.role === "admin" ? "Administrator" : "Trainer"}</span><button type="button" class="btn btn-outline btn-sm" id="myStaffProf">My profile</button>`, A.staff.name) +
     `<nav class="tabs" role="tablist">${tabs.map(([k, l]) => `<button type="button" role="tab" data-tab="${k}" aria-selected="${k === A.tab}">${l}</button>`).join("")}</nav><div id="panel" class="panel"></div>`;
-  wireSignOut();
+  wireSignOut(); wireInbox();
   $$("[data-tab]").forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
   $("#myStaffProf").onclick = () => editStaff(Object.assign({ id: user.email.toLowerCase() }, A.staff), true, () => staffPortal());
   showTab(A.tab);
@@ -1372,7 +1484,7 @@ async function showTab(t) {
   A.tab = t; history.replaceState(null, "", "#" + t);
   $$("[data-tab]").forEach((b) => b.setAttribute("aria-selected", b.dataset.tab === t));
   const p = $("#panel"); p.innerHTML = `<p class="form-note">Loading…</p>`;
-  try { await ({ overview: tOverview, applications: tApplications, payments: tPayments, students: tStudents, attendance: tAttendance, certificates: tCertificates, trainers: tTrainers, magazine: tMagazine, notices: tNotices, settings: tSettings })[t](p); }
+  try { await ({ overview: tOverview, applications: tApplications, payments: tPayments, students: tStudents, attendance: tAttendance, certificates: tCertificates, trainers: tTrainers, magazine: tMagazine, notices: tNotices, messages: tMessages, settings: tSettings })[t](p); }
   catch (e) { console.error(e); p.innerHTML = `<p class="callout bad">${esc(errText(e))}</p>`; }
 }
 const all = async (col) => (await F.getDocs(F.collection(db, col))).docs.map((d) => Object.assign({ id: d.id }, d.data()));
@@ -1411,6 +1523,7 @@ const FRESH = [
   ["certificates", "Certificates", ["certificates", "cert_public"]],
   ["notices", "Notices", ["notices"]],
   ["magazine", "Magazine photos and PDFs", ["magazine"]],
+  ["messages", "Messages, meetings and replies", ["messages"]],
 ];
 async function startFresh(keys, counters, out) {
   let total = 0;
@@ -1421,6 +1534,7 @@ async function startFresh(keys, counters, out) {
       const docs = (await F.getDocs(F.collection(db, col))).docs;
       let refs = docs.map((d) => d.ref);
       if (col === "magazine") for (const d of docs) { const n = d.data().parts || 0; for (let i = 0; i < n; i++) refs.push(F.doc(db, "magazine", d.id, "parts", String(i))); }
+      if (col === "messages") for (const d of docs) refs = refs.concat((await F.getDocs(F.collection(db, "messages", d.id, "rsvp")).catch(() => ({ docs: [] }))).docs.map((x) => x.ref));
       await deleteRefs(refs, (n, t) => (out.textContent = `Clearing ${label.toLowerCase()}… ${n}/${t}`));
       total += docs.length;
     }
@@ -1470,10 +1584,12 @@ async function tOverview(p) {
   const act = st.filter((s) => s.status === "active").length;
   const del = st.filter((s) => s.deleteRequested);
   const setup = await setupChecklist().catch(() => "");
+  const ap = A.role === "admin" ? await getAutopilot().catch(() => null) : null;
+  const apLine = ap ? `<p class="ap-line"><b>Autopilot</b> ${apStatusLine(ap.status)} ${ap.status ? "" : `· <a href="#settings" data-go="settings">connect it</a>`}</p>` : "";
   S.fees = await getFees().catch(() => ({}));
   const ss = A.session;
   const sessBox = ss ? `<p class="session-chip"><span>${esc(ss.name)}</span> ${monthSpan(ss.start, ss.end)} · ${sessionOpen(ss) ? (today_ => today_ > ss.end ? `<b class="warn-t">ended ${fmtDate(ss.end)}: extend or close it in Settings</b>` : `${Math.max(0, Math.round((new Date(ss.end) - new Date(today_)) / 86400000))} days left`)(istDay()) : "closed"}</p>` : (A.role === "admin" ? `<p class="session-chip"><a href="#settings" data-go="settings">Open a session in Settings</a></p>` : "");
-  p.innerHTML = `${setup}${sessBox}<div class="stat-grid">
+  p.innerHTML = `${setup}${apLine}${sessBox}<div class="stat-grid">
       <button type="button" class="stat" data-go="applications"><b>${apps}</b><span>Applications waiting</span></button>
       <button type="button" class="stat" data-go="payments"><b>${pend}</b><span>Payments to verify</span></button>
       <button type="button" class="stat" data-go="students"><b>${act}</b><span>Active students</span></button>
@@ -1519,11 +1635,12 @@ async function attendanceChart() {
 // ---------- applications
 async function tApplications(p) {
   const [st, pay] = await Promise.all([students(true), payments(true)]);
-  const list = st.filter((s) => ["applied", "fee_submitted"].includes(s.status)).sort(byNewest("createdAt"));
+  const list = st.filter((s) => ["applied", "fee_submitted", "readmit"].includes(s.status)).sort(byNewest("createdAt"));
   if (!list.length) { p.innerHTML = `<p class="empty">No applications waiting.</p>`; return; }
   p.innerHTML = list.map((s) => {
     const adm = pay.filter((x) => x.uid === s.id && isAdmissionPay(x));
     return `<article class="app-card" data-id="${s.id}">
+      ${s.status === "readmit" ? `<p class="readmit-tag"><span class="badge info">Re-admission</span> ${esc(s.studentId || "")} · requested ${fmtDate(s.readmitAt)} · wants ${esc(s.readmitProgram || s.program)} / ${esc(s.readmitBatch || "any batch")}</p>` : ""}
       <div class="app-head">${safePhoto(s.photo) ? `<img src="${safePhoto(s.photo)}" alt="" class="avatar-lg">` : ""}<div><h3>${esc(s.name)}</h3><p>${esc(s.program)} · ${esc(s.batch || "No batch preference")}</p><p class="form-note">Applied ${fmtDate(s.createdAt)} · ${badge(s.status)}</p></div></div>
       <dl class="info-grid"><dt>Age</dt><dd>${ageOn(s.dob)} (born ${fmtDate(s.dob)})${ageOn(s.dob) < 5 ? ` <span class="badge bad">Under 5</span>` : ""}</dd><dt>Sex</dt><dd>${esc(s.gender || "—")}</dd><dt>Novice / Swimmer</dt><dd>${esc(s.level || "—")}</dd><dt>Mobile</dt><dd><a href="tel:${esc(s.phone)}">${esc(s.phone)}</a></dd><dt>Emergency</dt><dd>${esc(s.emergency)}</dd>
         <dt>Father / guardian</dt><dd>${esc(s.guardian || "—")}${s.guardianConsent ? " (accepted declaration)" : ""}</dd><dt>Mother</dt><dd>${esc(s.mother || "—")}</dd><dt>Blood group</dt><dd>${esc(s.blood || "—")}</dd><dt>Height / weight</dt><dd>${esc([s.height && s.height + " cm", s.weight && s.weight + " kg"].filter(Boolean).join(" / ") || "—")}</dd>
@@ -1594,7 +1711,7 @@ async function approve(s, { program, batch, validTill }, verifyFee) {
   }
   if (A.portal && A.portal.autoDeleteProof) await F.deleteDoc(F.doc(db, "proofs", s.id)).catch(() => {});
   A.students = null;
-  logAct("Approved admission", `${s.name} (${sid})`, `${program} · ${batch || "no batch"} · valid till ${validTill}`);
+  logAct(s.status === "readmit" ? "Approved re-admission" : "Approved admission", `${s.name} (${sid})`, `${program} · ${batch || "no batch"} · valid till ${validTill}`);
   return sid;
 }
 
@@ -2202,6 +2319,59 @@ async function tNotices(p) {
 
 // ---------- settings
 
+
+// ---------- Settings → Autopilot (daily automatic maintenance, runs free on GitHub)
+const AP_DEFAULTS = { enabled: true, expireMembers: true, closeSession: true, graceDays: 7, feeReminders: true, feeDay: 5, renewalReminders: true,
+  meetingReminders: true, birthdayWishes: true, cleanHolidays: true, deleteProofs: true, proofDays: 30, cleanMessages: true, email: true, dailySummary: true };
+async function getAutopilot() {
+  const [cfg, st] = await Promise.all([F.getDoc(F.doc(db, "settings", "autopilot")).catch(() => null), F.getDoc(F.doc(db, "autopilot", "status")).catch(() => null)]);
+  return { cfg: Object.assign({}, AP_DEFAULTS, cfg && cfg.exists() ? cfg.data() : {}), status: st && st.exists() ? st.data() : null };
+}
+function apStatusLine(status) {
+  if (!status) return `<span class="badge warn">Not connected yet</span>`;
+  const t = toDate(status.lastRun), hrs = t ? (Date.now() - t) / 3600000 : 99;
+  return `${status.ok === false ? `<span class="badge bad">Last run had a problem</span>` : hrs > 30 ? `<span class="badge warn">Hasn't run for ${Math.round(hrs / 24)} day(s)</span>` : `<span class="badge ok">Working</span>`} last ran ${fmtDate(status.lastRun)} ${fmtTime(status.lastRun)}`;
+}
+async function autopilotSection(box) {
+  const { cfg, status } = await getAutopilot();
+  const sw = (id, label, hint, extra = "") => `<label class="switch"><input type="checkbox" data-ap="${id}" ${cfg[id] ? "checked" : ""}><span class="sw" aria-hidden="true"></span><span><b>${label}</b><small>${hint}</small>${extra}</span></label>`;
+  box.innerHTML = `<div class="sec-head"><h3>Autopilot</h3><span>${apStatusLine(status)}</span></div>
+    <p class="form-note">Autopilot does the routine work for you every morning at about 6:30 AM, even when nobody is signed in. Choose what it may do:</p>
+    <form id="apForm" novalidate>
+      ${sw("enabled", "Autopilot on", "Master switch. When off, nothing below runs.")}
+      <div class="ap-grid">
+        ${sw("expireMembers", "Expire memberships", "Students whose “valid till” date has passed become inactive.")}
+        ${sw("closeSession", "Close the session when it ends", "After the session's end date plus the grace days below, admissions and check-in close.", `<span class="inline-num">Grace days <input type="number" id="ap_grace" min="0" max="60" value="${esc(cfg.graceDays)}"></span>`)}
+        ${sw("feeReminders", "Monthly subscription reminders", "Students who haven't paid this month get a reminder in their 🔔 (and email).", `<span class="inline-num">On day <input type="number" id="ap_feeday" min="1" max="28" value="${esc(cfg.feeDay)}"> of the month</span>`)}
+        ${sw("renewalReminders", "Membership renewal reminders", "7 days before “valid till”.")}
+        ${sw("meetingReminders", "Meeting reminders", "Everyone invited is reminded the day before a parents' or trainers' meeting.")}
+        ${sw("birthdayWishes", "Birthday wishes", "A happy-birthday note to each swimmer on the day.")}
+        ${sw("cleanHolidays", "Tidy the holiday list", "Past holidays are removed from the website.")}
+        ${sw("deleteProofs", "Delete age proofs after admission", "Privacy: removes Aadhaar / birth certificate copies of approved students.", `<span class="inline-num">after <input type="number" id="ap_proofdays" min="1" max="365" value="${esc(cfg.proofDays)}"> days</span>`)}
+        ${sw("cleanMessages", "Clear old notifications", "Messages older than 4 months are removed.")}
+        ${sw("dailySummary", "Daily summary for admins", "New applications, payments to check and yesterday's attendance, in the Activity log and by email.")}
+        ${sw("email", "Also send emails", "Needs the email step in the setup guide. Students get reminders at their Google email.")}
+      </div>
+      <div class="cta-row"><button class="btn btn-coral" type="submit">Save Autopilot</button></div></form>
+    ${status && status.actions && status.actions.length ? `<details class="ap-last"><summary>What Autopilot did last time (${status.actions.length})</summary><ul class="plain-list">${status.actions.slice(0, 40).map((a) => `<li>${esc(a)}</li>`).join("")}</ul></details>` : ""}
+    ${status ? "" : `<details class="ap-setup" open><summary><b>Connect Autopilot (one time, about 5 minutes)</b></summary><ol class="steps">
+      <li>Firebase console → ⚙ Project settings → <b>Service accounts</b> → <b>Generate new private key</b>. A .json file downloads. Keep it secret.</li>
+      <li>GitHub → your repository → <b>Settings → Secrets and variables → Actions → New repository secret</b>. Name: <code>FIREBASE_SERVICE_ACCOUNT</code>. Value: paste the whole .json file. Save.</li>
+      <li>GitHub → <b>Actions</b> tab → <b>Autopilot</b> → <b>Run workflow</b>. After a minute this box shows <b>Working</b>.</li>
+      <li>Optional email: add two more secrets, <code>SMTP_USER</code> (a Gmail address) and <code>SMTP_PASS</code> (a Gmail <i>app password</i>).</li></ol>
+      <p class="form-note">The README in the repository has the same steps with pictures of where to click.</p></details>`}`;
+  $("#apForm").addEventListener("submit", async (ev) => {
+    ev.preventDefault(); const f = ev.target; formError(f, "");
+    const d = {}; $$("[data-ap]", f).forEach((c) => (d[c.dataset.ap] = c.checked));
+    d.graceDays = Math.round(+$("#ap_grace").value); d.feeDay = Math.round(+$("#ap_feeday").value); d.proofDays = Math.round(+$("#ap_proofdays").value);
+    if (!(d.graceDays >= 0 && d.graceDays <= 60)) return formError(f, "Grace days must be 0 to 60.");
+    if (!(d.feeDay >= 1 && d.feeDay <= 28)) return formError(f, "Reminder day must be 1 to 28.");
+    if (!(d.proofDays >= 1 && d.proofDays <= 365)) return formError(f, "Days must be 1 to 365.");
+    try { await busy(f.querySelector("[type=submit]"), "Saving…", () => F.setDoc(F.doc(db, "settings", "autopilot"), d)); logAct("Changed settings", "Autopilot", JSON.stringify(d).slice(0, 280)); toast("Autopilot saved."); }
+    catch (e) { formError(f, errText(e)); }
+  });
+}
+
 // ---------- Settings → Session
 async function sessionSection(box, settingsPanel) {
   const ss = A.session = await getSession(A.portal);
@@ -2357,11 +2527,92 @@ async function backup(photos, out) {
   logAct("Downloaded backup", `${n} records`, photos ? "with photos" : "");
 }
 
+
+// ---------- staff: messages, reminders and meetings
+async function tMessages(p) {
+  const admin = A.role === "admin";
+  const list = (await all("messages")).sort(byNewest("at"));
+  p.innerHTML = `<form class="form-card wide" id="msgForm" novalidate><h3>Send a message or call a meeting</h3>
+      <div class="form-grid">
+        <div class="field"><label for="m_kind">Type</label><select id="m_kind">${[["message", "Message / announcement"], ["parents_meeting", "Parents' meeting"], ["trainers_meeting", "Trainers' meeting"], ["reminder", "Reminder"]].filter(([k]) => admin || k !== "trainers_meeting").map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select></div>
+        <div class="field"><label for="m_aud">Send to</label><select id="m_aud"><option value="students">All students &amp; parents</option>${BATCHES.map((b) => `<option value="batch:${esc(b)}">Batch: ${esc(b)}</option>`).join("")}<option value="staff">All staff (trainers &amp; admins)</option><option value="everyone">Everyone</option></select></div>
+        <div class="field full"><label for="m_title">Title *</label><input id="m_title" maxlength="120" placeholder="e.g. Parents' meeting about the annual meet"></div>
+        <div class="field full"><label for="m_body">Details</label><textarea id="m_body" rows="4" maxlength="2000" placeholder="What it's about, what to bring…"></textarea></div>
+        <div class="field meet-f"><label for="m_date">Date *</label><input id="m_date" type="date" min="${istDay()}"></div>
+        <div class="field meet-f"><label for="m_time">Time *</label><input id="m_time" type="time" value="10:00"></div>
+        <div class="field meet-f"><label for="m_place">Place</label><input id="m_place" maxlength="120" value="Dreamer Swimming Foundation, pool side"></div>
+        <div class="field meet-f"><label for="m_link">Online link <span class="hint">(optional, https://…)</span></label><input id="m_link" maxlength="300" placeholder="https://meet.google.com/…"></div>
+      </div>
+      <p class="form-note">It appears in the bell (🔔) of everyone it's sent to.${admin ? " After sending you also get a ready WhatsApp text and one-tap links for each parent." : ""} Autopilot reminds everyone the day before a meeting.</p>
+      <div class="cta-row"><button class="btn btn-coral" type="submit">Send</button></div></form>
+    <div id="msgShare"></div>
+    <section class="form-card wide"><h3>Sent</h3><div id="msgList">${list.length ? "" : `<p class="empty">Nothing sent yet.</p>`}</div></section>`;
+  const sync = () => { const meet = /_meeting$/.test($("#m_kind").value); $$(".meet-f", p).forEach((x) => (x.hidden = !meet)); if ($("#m_kind").value === "trainers_meeting") $("#m_aud").value = "staff"; };
+  $("#m_kind").onchange = sync; sync();
+  $("#msgForm").addEventListener("submit", async (ev) => {
+    ev.preventDefault(); const f = ev.target; formError(f, "");
+    const kind = $("#m_kind").value, audv = $("#m_aud").value, meet = /_meeting$/.test(kind);
+    const m = { kind, title: $("#m_title").value.trim(), body: $("#m_body").value.trim(), audience: audv.startsWith("batch:") ? "batch" : audv, by: (user.email || "").toLowerCase(), at: F.serverTimestamp() };
+    if (audv.startsWith("batch:")) m.batch = audv.slice(6);
+    if (m.title.length < 3) return formError(f, "Write a title.");
+    if (meet) {
+      Object.assign(m, { meetDate: $("#m_date").value, meetTime: $("#m_time").value, place: $("#m_place").value.trim(), link: $("#m_link").value.trim() });
+      if (!m.meetDate || m.meetDate < istDay()) return formError(f, "Choose the meeting date (today or later).");
+      if (!/^\d{2}:\d{2}$/.test(m.meetTime)) return formError(f, "Choose the meeting time.");
+      if (m.link && !/^https:\/\/[^\s]+$/.test(m.link)) return formError(f, "The online link must start with https://");
+      if (!m.link) delete m.link;
+    }
+    try {
+      const ref = await busy(f.querySelector("[type=submit]"), "Sending…", () => F.addDoc(F.collection(db, "messages"), m));
+      logAct("Sent message", MSG_KINDS[kind], m.title); toast("Sent.");
+      m.id = ref.id; m.at = new Date(); f.reset(); sync();
+      if (admin) shareBox(m); tMessagesList(p, [m].concat(list));
+    } catch (e) { formError(f, errText(e)); }
+  });
+  tMessagesList(p, list);
+}
+function waText(m) {
+  const k = MSG_KINDS[m.kind] || "Message", head = m.title.toLowerCase().startsWith(k.toLowerCase()) ? m.title : `${k}: ${m.title}`;
+  return `*${head}*` + (isMeeting(m) ? `\n📅 ${new Date(m.meetDate + "T12:00:00Z").toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" })}, ${fmt12(m.meetTime)}${m.place ? "\n📍 " + m.place : ""}${m.link ? "\n🔗 " + m.link : ""}` : "")
+    + (m.body ? "\n\n" + m.body : "") + `\n\nPlease reply in the Dreamer Student portal (🔔).\n— Dreamer Swimming Foundation`;
+}
+async function shareBox(m) {
+  const box = $("#msgShare"); if (!box) return;
+  const txt = waText(m);
+  let parents = [];
+  if (["students", "everyone", "batch"].includes(m.audience)) parents = (await students()).filter((s) => s.status === "active" && s.phone && (m.audience !== "batch" || s.batch === m.batch));
+  box.innerHTML = `<section class="form-card wide share"><h3>Share on WhatsApp</h3><p class="form-note">Paste into your WhatsApp group, or send one by one${parents.length ? ` to ${parents.length} parent${parents.length > 1 ? "s" : ""}` : ""}.</p>
+    <textarea readonly rows="6" id="waTxt">${esc(txt)}</textarea>
+    <div class="cta-row"><button type="button" class="btn btn-solid btn-sm" id="waCopy">Copy text</button><a class="btn btn-outline btn-sm wa" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(txt)}">Open WhatsApp</a></div>
+    ${parents.length ? `<details><summary>One-tap links for each parent (${parents.length})</summary><div class="wa-grid">${parents.map((s) => `<a class="btn btn-outline btn-sm wa" target="_blank" rel="noopener" href="${waLink(s.phone, txt)}">${esc(s.name)}</a>`).join("")}</div></details>` : ""}</section>`;
+  $("#waCopy").onclick = () => navigator.clipboard && navigator.clipboard.writeText(txt).then(() => toast("Copied."));
+}
+async function tMessagesList(p, list) {
+  const box = $("#msgList", p); if (!box || !list.length) return;
+  const rs = {};
+  await Promise.all(list.filter((m) => isMeeting(m) && m.id).map((m) => F.getDocs(F.collection(db, "messages", m.id, "rsvp")).then((x) => (rs[m.id] = x.docs.map((d) => d.data()))).catch(() => (rs[m.id] = []))));
+  const aud = (m) => m.audience === "batch" ? "Batch " + m.batch : m.audience === "student" ? "One student" : { students: "All students & parents", staff: "All staff", everyone: "Everyone" }[m.audience] || m.audience;
+  box.innerHTML = list.map((m) => {
+    const r = rs[m.id] || [], c = (a) => r.filter((x) => x.answer === a).length;
+    return `<article class="msg-row" data-m="${esc(m.id)}"><div><p class="msg-kind"><span class="badge ${isMeeting(m) ? "info" : "muted"}">${esc(MSG_KINDS[m.kind] || "Message")}</span> <small>${fmtDate(m.at)} · to ${esc(aud(m))}${m.auto ? " · sent by Autopilot" : ""}</small></p><b>${esc(m.title)}</b>${meetLine(m)}
+      ${isMeeting(m) ? `<p class="rsvp-sum"><span class="badge ok">${c("yes")} attending</span> <span class="badge warn">${c("maybe")} maybe</span> <span class="badge bad">${c("no")} can't</span>${r.length ? ` <button type="button" class="btn-link" data-who>Who replied</button>` : ""}</p>` : ""}</div>
+      <span class="row-actions">${A.role === "admin" ? `<button type="button" class="btn btn-outline btn-sm" data-share>WhatsApp</button>` : ""}${A.role === "admin" || m.by === (user.email || "").toLowerCase() ? `<button type="button" class="btn btn-outline btn-sm danger" data-del>Delete</button>` : ""}</span></article>`;
+  }).join("");
+  $$("[data-who]", box).forEach((b) => (b.onclick = () => { const id = b.closest("[data-m]").dataset.m, r = rs[id] || []; modal(`<h3>Replies</h3>${["yes", "maybe", "no"].map((a) => `<h4 class="mini-h">${{ yes: "Attending", maybe: "Maybe", no: "Can't attend" }[a]} (${r.filter((x) => x.answer === a).length})</h4><p>${r.filter((x) => x.answer === a).map((x) => esc(x.name) + (x.studentId ? ` <small>(${esc(x.studentId)})</small>` : "")).join(", ") || "—"}</p>`).join("")}`); }));
+  $$("[data-share]", box).forEach((b) => (b.onclick = () => { shareBox(list.find((x) => x.id === b.closest("[data-m]").dataset.m)); $("#msgShare").scrollIntoView({ behavior: "smooth" }); }));
+  $$("[data-del]", box).forEach((b) => (b.onclick = async () => {
+    if (b.dataset.confirm !== "1") { b.dataset.confirm = "1"; b.textContent = "Tap again"; return; }
+    const id = b.closest("[data-m]").dataset.m;
+    try { await F.deleteDoc(F.doc(db, "messages", id)); logAct("Deleted message", id); b.closest(".msg-row").remove(); toast("Deleted."); } catch (e) { toast(errText(e), "error"); }
+  }));
+}
+
 async function tSettings(p) {
   const [fees, cnt, pt] = await Promise.all([getFees(), F.getDoc(F.doc(db, "meta", "counters")).then((d) => (d.exists() ? d.data() : {})).catch(() => ({})), getPortal()]);
   A.portal = pt;
   const chk = (id, on, label, hint) => `<label class="switch"><input type="checkbox" id="${id}" ${on ? "checked" : ""}><span class="sw" aria-hidden="true"></span><span><b>${label}</b>${hint ? `<small>${hint}</small>` : ""}</span></label>`;
-  p.innerHTML = `<div class="settings-nav" role="navigation" aria-label="Settings sections">${["Session", "Admissions", "Payments", "Attendance", "Website", "Security", "Backup", "Activity log", "Start fresh"].map((t) => `<a href="#set-${t.toLowerCase().replace(/\s+/g, "-")}" data-jump>${t}</a>`).join("")}</div>
+  p.innerHTML = `<div class="settings-nav" role="navigation" aria-label="Settings sections">${["Autopilot", "Session", "Admissions", "Payments", "Attendance", "Website", "Security", "Backup", "Activity log", "Start fresh"].map((t) => `<a href="#set-${t.toLowerCase().replace(/\s+/g, "-")}" data-jump>${t}</a>`).join("")}</div>
+    <section class="form-card wide" id="set-autopilot"><p class="form-note">Loading Autopilot…</p></section>
     <section class="form-card wide" id="set-session"><p class="form-note">Loading session…</p></section>
     <form class="form-card wide" id="set-admissions" novalidate><h3>Admissions</h3>
       ${chk("p_open", pt.admissionsOpen, "Accept new applications", "When off, new students see a “closed” message. Students who already applied are not affected.")}
@@ -2396,6 +2647,7 @@ async function tSettings(p) {
       <div class="fresh-list">${FRESH.map(([k, l]) => `<label><input type="checkbox" data-fresh="${k}" checked> ${esc(l)}</label>`).join("")}<label><input type="checkbox" id="freshCnt" checked> Restart student ID and bill numbers</label></div>
       <div class="field"><label for="freshTxt">Type <b>START FRESH</b> to confirm</label><input id="freshTxt" autocomplete="off" spellcheck="false"></div>
       <div class="cta-row"><button type="button" class="btn btn-outline danger" id="freshGo" disabled>Delete selected data</button></div><p class="form-note" id="freshOut" aria-live="polite"></p></section>`;
+  autopilotSection($("#set-autopilot"));
   sessionSection($("#set-session"), p);
   websiteSection($("#set-website"));
   $("#bkGo").onclick = (ev) => busy(ev.currentTarget, "Preparing…", () => backup($("#bkPhotos").checked, $("#bkOut"))).catch((e) => toast(errText(e), "error"));

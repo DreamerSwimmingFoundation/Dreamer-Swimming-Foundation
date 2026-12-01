@@ -86,6 +86,39 @@ Check these in order:
 - **Receipts**: payments use the bill-book heads (Admission Fees, Subscription, Development Fund, Donation, Swimer Development Fund, Annual Meet, Service Charge). Verifying a payment gives it the next bill number and the student can download the receipt in the bill-book layout. Set **Settings → Next bill number** once to continue from the paper book.
 - **Attendance QR**: Staff portal → Attendance → **Create check-in QR** (once), then stand next to where the poster will hang and tap **Set check-in point here**. Download the poster PDF and put it up. Students scan it from the Student portal; it counts only within 20 m of that point. Use **Replace QR** if the poster is copied.
 
+## Autopilot (automatic daily maintenance)
+
+Autopilot runs every morning at about 6:30 AM on GitHub Actions. It's free for public repositories and needs no server. What it may do is chosen in **Staff portal → Settings → Autopilot**:
+
+- marks students inactive when their "valid till" date has passed
+- closes the session after its end date plus grace days (admissions and QR check-in switch off)
+- sends monthly subscription reminders (once a month, only to students who haven't paid)
+- sends renewal reminders 7 days before "valid till"
+- reminds everyone the day before a parents' or trainers' meeting
+- sends birthday wishes
+- removes past holidays from the website and clears notifications older than 4 months
+- deletes age-proof documents some days after admission (privacy)
+- writes a daily summary for admins (Overview, Activity log and, optionally, email)
+
+Reminders go to the student's 🔔 in the portal, and by email if you connect Gmail. The same reminder is never sent twice.
+
+**Connect it (one time):**
+1. Firebase console → ⚙ **Project settings → Service accounts → Generate new private key**. A `.json` file downloads. Treat it like a password and never commit it.
+2. GitHub → this repository → **Settings → Secrets and variables → Actions → New repository secret**. Name `FIREBASE_SERVICE_ACCOUNT`, value = the whole contents of the `.json` file.
+3. GitHub → **Actions → Autopilot → Run workflow**. Within a minute the Staff portal shows **Autopilot: Working**.
+4. *Optional email:* create a Gmail **app password** (Google Account → Security → 2-Step Verification → App passwords). Add the secrets `SMTP_USER` (the Gmail address) and `SMTP_PASS` (the app password).
+
+GitHub pauses scheduled jobs in repositories with no activity for 60 days and emails you first. If the Overview says Autopilot "hasn't run", open Actions → Autopilot → **Enable workflow**.
+
+## Messages, meetings and re-admission
+
+- **Messages tab (staff):** send an announcement, a reminder, or call a **parents' meeting** (all students or one batch) or a **trainers' meeting** (admins only). It appears in the 🔔 of everyone invited. Meetings have *I'll attend / Maybe / Can't attend* buttons and *Add to calendar*. Staff see who replied. After sending, admins get a ready WhatsApp text and one-tap links for each parent.
+- **Re-admission:** a former (inactive) student signs in and taps **Apply for re-admission**. They confirm their details and choose a batch, and the request appears in **Applications** marked *Re-admission*. Approving it keeps the same Student ID and history.
+
+## Automatic tests
+
+Every change to the database rules, Autopilot or tests runs `.github/workflows/tests.yml`. It starts the official Firebase emulator, checks about 90 security rules (who can read and change what) and runs Autopilot on sample data. Results are saved to the `ci-results` branch.
+
 ## Sessions and easy maintenance
 
 - **Settings → Session**: open a new session every year (name, start date, length — 6 months by default). **Extend** adds 1–6 months and can push students' "valid till" with it. **Close** stops admissions and QR check-in and can set all active students to inactive. Past sessions stay listed.
