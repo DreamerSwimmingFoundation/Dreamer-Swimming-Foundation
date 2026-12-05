@@ -28,7 +28,7 @@ const BATCHES = ["Morning 6:00 AM", "Morning 6:40 AM", "Morning 7:20 AM", "Eveni
   "Evening 5:20 PM", "Night 8:00 PM"];
 const BLOOD = ["A+", "A−", "B+", "B−", "AB+", "AB−", "O+", "O−"];
 const MAG_CATS = ["Programs", "Competitions", "Events", "Magazine"];
-const JSPDF_URL = "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js";
+const JSPDF_URL = "vendor/jspdf.umd.min.js";   // self-hosted (no third-party script)
 const CERT_KINDS = {
   level: { label: "Level completion", heading: "Certificate of Completion" },
   firstaid: { label: "First Aid Training", heading: "Certificate of Completion", title: "First Aid Training" },

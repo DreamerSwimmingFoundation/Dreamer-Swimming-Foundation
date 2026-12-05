@@ -27,8 +27,13 @@
 {"@type":"OpeningHoursSpecification","dayOfWeek":["Tuesday","Wednesday","Thursday","Friday","Saturday"],"opens":"20:00","closes":"20:40"},
 {"@type":"OpeningHoursSpecification","dayOfWeek":"Sunday","opens":"06:00","closes":"08:00"}]}
 </script>
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"WebSite","name":"Dreamer Swimming Foundation","url":"https://raja2025-tech.github.io/Dreamer-Swimming-Foundation/",
+"creator":{"@type":"Organization","name":"Sriparna Infotech","url":"https://sriparnainfotech.com/"},
+"maintainer":{"@type":"Organization","name":"Sriparna Infotech","url":"https://sriparnainfotech.com/"}}
+</script>
 <meta name="theme-color" content="#04222E">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-cvlem2Rlcb+inScVb7910PMAU98gRDEfAIUVUKXOWd4=' https://www.gstatic.com https://apis.google.com https://cdnjs.cloudflare.com https://www.google.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://www.google.com; img-src 'self' data: blob: https://*.googleusercontent.com https://*.gstatic.com https://*.google.com https://*.googleapis.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; frame-src https://*.firebaseapp.com https://*.web.app https://www.google.com https://maps.google.com https://www.recaptcha.net https://recaptcha.google.com; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-cvlem2Rlcb+inScVb7910PMAU98gRDEfAIUVUKXOWd4=' https://www.gstatic.com https://apis.google.com https://www.google.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://www.google.com; img-src 'self' data: blob: https://*.googleusercontent.com https://*.gstatic.com https://*.google.com https://*.googleapis.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; frame-src https://*.firebaseapp.com https://*.web.app https://www.google.com https://maps.google.com https://www.recaptcha.net https://recaptcha.google.com; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="assets/icon-192.png">
@@ -309,6 +314,15 @@
     </div>
   </section>
 
+  <section class="section live" id="live" hidden aria-labelledby="live-title">
+    <div class="container">
+      <div class="section-head reveal"><p class="eyebrow">Fresh from the pool</p><h2 id="live-title">What's happening</h2></div>
+      <div class="live-grid">
+        <div class="live-notices reveal"><h3>Latest notices</h3><div id="liveNotices"></div><a class="btn btn-outline btn-sm" href="notices.html">All notices</a></div>
+        <div class="live-photos reveal"><h3>From the magazine</h3><div id="livePhotos" class="live-thumbs"></div><a class="btn btn-outline btn-sm" href="magazine.html">Open the magazine</a></div>
+      </div>
+    </div>
+  </section>
   <section class="section reviews" id="reviews">
     <div class="container">
       <div class="rating-banner reveal">
@@ -440,6 +454,7 @@
   </div>
   <div class="container footer-bottom">
     <p>© <span id="year"></span> Dreamer Swimming Foundation · <a href="privacy.html">Privacy policy</a></p>
+    <p class="dev-credit">Website designed, developed &amp; maintained by <a href="https://sriparnainfotech.com/" target="_blank" rel="noopener" title="Sriparna Infotech, Barasat — computer, CCTV and web services">Sriparna Infotech</a></p>
     <a class="staff-login" href="admin.html" data-login="staff"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5Zm-3 8V7a3 3 0 0 1 6 0v3H9Z"/></svg>Staff login</a>
   </div>
 </footer>

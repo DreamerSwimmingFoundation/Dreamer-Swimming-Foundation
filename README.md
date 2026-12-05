@@ -86,6 +86,21 @@ Check these in order:
 - **Receipts**: payments use the bill-book heads (Admission Fees, Subscription, Development Fund, Donation, Swimer Development Fund, Annual Meet, Service Charge). Verifying a payment gives it the next bill number and the student can download the receipt in the bill-book layout. Set **Settings → Next bill number** once to continue from the paper book.
 - **Attendance QR**: Staff portal → Attendance → **Create check-in QR** (once), then stand next to where the poster will hang and tap **Set check-in point here**. Download the poster PDF and put it up. Students scan it from the Student portal; it counts only within 20 m of that point. Use **Replace QR** if the poster is copied.
 
+## Custom domain (dreamerswimmingfoundation.org)
+
+1. **Buy the domain** (`.org` recommended for a foundation) at any registrar.
+2. **DNS records** at the registrar:
+   - `A` for `@` → `185.199.108.153`, `185.199.109.153`, `185.199.110.153`, `185.199.111.153`
+   - `AAAA` for `@` → `2606:50c0:8000::153`, `2606:50c0:8001::153`, `2606:50c0:8002::153`, `2606:50c0:8003::153`
+   - `CNAME` for `www` → `raja2025-tech.github.io`
+3. **GitHub** → this repo → Settings → Pages → *Custom domain* → `dreamerswimmingfoundation.org` → Save. When the certificate is ready (up to a day), tick **Enforce HTTPS**.
+4. **Firebase console** → Authentication → Settings → *Authorized domains* → add `dreamerswimmingfoundation.org` and `www.dreamerswimmingfoundation.org`. Sign-in fails on the new domain until this is done.
+5. **Google Cloud** → APIs & Services → Credentials → the web API key → *Website restrictions* → add `https://dreamerswimmingfoundation.org/*` and `https://www.dreamerswimmingfoundation.org/*`.
+6. Rebuild the pages with `DSF_SITE_URL=https://dreamerswimmingfoundation.org/` so the canonical links, sitemap and Google data use the new address. Add the repository variable `SITE_URL` with the same value so Autopilot's emails link there too.
+7. **Google Search Console**: add the domain and submit `sitemap.xml`. Update the website field in the Google Business Profile.
+
+The old `github.io` address keeps working and forwards to the new domain automatically.
+
 ## Autopilot (automatic daily maintenance)
 
 Autopilot runs every morning at about 6:30 AM on GitHub Actions. It's free for public repositories and needs no server. What it may do is chosen in **Staff portal → Settings → Autopilot**:
@@ -179,6 +194,8 @@ The site can be installed on phones ("Add to Home screen" / "Install app"). It o
 Public pages work offline from the last visit. Student data is never stored offline.
 
 ## Third-party code
+
+`vendor/jspdf.umd.min.js` — jsPDF 2.5.1, MIT License (self-hosted, used for the PDF forms, receipts and certificates).
 
 `vendor/jsQR.js` — jsQR 1.4.0 by Cosmo Wolfe, Apache License 2.0 (QR scanning on phones without a built-in barcode reader).
 

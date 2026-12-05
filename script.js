@@ -1,3 +1,8 @@
+// ---------- security: never run inside another site's frame (clickjacking) ----------
+if (window.top !== window.self) {
+  document.documentElement.style.display = "none";
+  try { window.top.location = window.self.location.href; } catch (e) { /* cross-origin parent: stay hidden */ }
+}
 // Dreamer Swimming Foundation — interactions
 
 document.getElementById('year').textContent = new Date().getFullYear();
@@ -80,9 +85,10 @@ var siteReady = (function () {
 })();
 siteReady.then(function (site) {
   if (!site || !site.bannerOn || !site.banner) return;
-  var b = document.createElement(site.bannerLink ? "a" : "div");
+  var link = ["admission.html", "notices.html", "#visit"].indexOf(site.bannerLink) >= 0 ? site.bannerLink : "";   // only our own pages
+  var b = document.createElement(link ? "a" : "div");
   b.className = "site-banner tone-" + (["info", "warn", "ok"].indexOf(site.bannerTone) >= 0 ? site.bannerTone : "info");
-  if (site.bannerLink) b.href = site.bannerLink;
+  if (link) b.href = link;
   b.textContent = site.banner;
   document.body.insertBefore(b, document.body.firstChild);
   var root = document.documentElement;
@@ -2576,3 +2582,63 @@ var qrcode = function() {
 if ("serviceWorker" in navigator && window.isSecureContext) {
   window.addEventListener("load", function () { navigator.serviceWorker.register("sw.js").catch(function () {}); });
 }
+
+// ---------- site-wide motion: scroll progress, staggered reveals, count-up numbers ----------
+(function () {
+  var calm = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  // thin progress bar at the top of long pages
+  var bar = document.createElement("div"); bar.className = "scroll-progress"; bar.setAttribute("aria-hidden", "true");
+  document.body.appendChild(bar);
+  var ticking = false;
+  function prog() { ticking = false; var h = document.documentElement.scrollHeight - innerHeight; bar.style.transform = "scaleX(" + (h > 0 ? Math.min(1, scrollY / h) : 0) + ")"; }
+  addEventListener("scroll", function () { if (!ticking) { ticking = true; requestAnimationFrame(prog); } }, { passive: true }); prog();
+  // cards in the same grid appear one after another
+  document.querySelectorAll(".reveal").forEach(function (el) {
+    var sib = el.parentElement ? Array.prototype.filter.call(el.parentElement.children, function (c) { return c.classList.contains("reveal"); }) : [];
+    var i = sib.indexOf(el); if (i > 0 && !el.style.transitionDelay) el.style.transitionDelay = Math.min(i, 6) * 80 + "ms";
+  });
+  // numbers count up the first time they come into view
+  if (calm || !("IntersectionObserver" in window)) return;
+  var io = new IntersectionObserver(function (es) {
+    es.forEach(function (e) {
+      if (!e.isIntersecting) return; io.unobserve(e.target);
+      var el = e.target, node = el.firstChild; if (!node || node.nodeType !== 3) return;
+      var end = parseFloat(node.nodeValue), dec = (node.nodeValue.split(".")[1] || "").length, t0 = performance.now();
+      if (isNaN(end)) return;
+      (function step(t) { var k = Math.min(1, (t - t0) / 1100), v = end * (1 - Math.pow(1 - k, 3)); node.nodeValue = v.toFixed(dec); if (k < 1) requestAnimationFrame(step); })(t0);
+    });
+  }, { threshold: 0.6 });
+  document.querySelectorAll(".stat-num").forEach(function (el) { io.observe(el); });
+})();
+
+// ---------- home: latest notices and magazine photos, straight from the database ----------
+(function () {
+  var box = document.getElementById("live"), C = window.DSF || {}, fb = C.firebase || {};
+  if (!box || !C.portalReady || !fb.projectId || !fb.apiKey || !window.fetch) return;
+  var base = "https://firestore.googleapis.com/v1/projects/" + encodeURIComponent(fb.projectId) + "/databases/(default)/documents:runQuery?key=" + encodeURIComponent(fb.apiKey);
+  function q(col, n) {
+    return fetch(base, { method: "POST", credentials: "omit", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ structuredQuery: { from: [{ collectionId: col }], orderBy: [{ field: { fieldPath: "createdAt" }, direction: "DESCENDING" }], limit: n } }) })
+      .then(function (r) { return r.ok ? r.json() : []; })
+      .then(function (rows) { return (rows || []).filter(function (r) { return r.document; }).map(function (r) { var f = r.document.fields || {}, o = {}; Object.keys(f).forEach(function (k) { var v = f[k]; o[k] = "stringValue" in v ? v.stringValue : "booleanValue" in v ? v.booleanValue : "timestampValue" in v ? v.timestampValue : "integerValue" in v ? +v.integerValue : null; }); return o; }); })
+      .catch(function () { return []; });
+  }
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  Promise.all([q("notices", 3), q("magazine", 8)]).then(function (res) {
+    var notices = res[0], photos = res[1].filter(function (m) { return m.type === "image" && /^data:image\/jpeg;base64,/.test(m.thumb || ""); }).slice(0, 6);
+    if (!notices.length && !photos.length) return;
+    var nb = document.getElementById("liveNotices"), pb = document.getElementById("livePhotos");
+    notices.forEach(function (n) {
+      var a = el("a", "live-notice" + (n.important ? " important" : "")); a.href = "notices.html";
+      a.appendChild(el("span", "live-date", n.createdAt ? new Date(n.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : ""));
+      a.appendChild(el("b", "", n.title || "Notice"));
+      a.appendChild(el("span", "live-text", String(n.text || "").slice(0, 110) + (String(n.text || "").length > 110 ? "…" : "")));
+      nb.appendChild(a);
+    });
+    if (!notices.length) nb.appendChild(el("p", "form-note", "No notices right now."));
+    photos.forEach(function (m) { var a = el("a", "live-thumb"); a.href = "magazine.html"; var i = el("img"); i.src = m.thumb; i.alt = m.title || "Photo from Dreamer Swimming Foundation"; i.loading = "lazy"; a.appendChild(i); pb.appendChild(a); });
+    if (!photos.length) pb.closest(".live-photos").hidden = true;
+    box.hidden = false;
+    box.querySelectorAll(".reveal").forEach(function (r) { r.classList.add("is-visible"); });
+  });
+})();

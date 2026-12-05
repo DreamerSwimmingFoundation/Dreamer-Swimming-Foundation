@@ -15,7 +15,7 @@ import { getFirestore, FieldValue, Timestamp } from "firebase-admin/firestore";
 
 const DEFAULTS = { enabled: true, expireMembers: true, closeSession: true, graceDays: 7, feeReminders: true, feeDay: 5, renewalReminders: true,
   meetingReminders: true, birthdayWishes: true, cleanHolidays: true, deleteProofs: true, proofDays: 30, cleanMessages: true, email: true, dailySummary: true };
-const SITE = "https://raja2025-tech.github.io/Dreamer-Swimming-Foundation/";
+const SITE = process.env.SITE_URL || "https://raja2025-tech.github.io/Dreamer-Swimming-Foundation/";   // set the SITE_URL repository variable after moving to the custom domain
 
 // ---------- connect
 const emulator = !!process.env.FIRESTORE_EMULATOR_HOST;
