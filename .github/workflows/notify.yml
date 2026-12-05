@@ -1,0 +1,31 @@
+name: Phone notifications
+# Every 15 minutes: sends a phone notification for each new notice, reminder or meeting
+# (see deliverPush in autopilot/run.mjs). Does nothing until Autopilot is connected.
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: notify
+  cancel-in-progress: false
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+    steps:
+      - name: Is Autopilot connected?
+        id: ready
+        run: if [ -n "$FIREBASE_SERVICE_ACCOUNT" ]; then echo "go=yes" >> "$GITHUB_OUTPUT"; else echo "Autopilot is not connected yet (secret FIREBASE_SERVICE_ACCOUNT missing) — nothing to do."; fi
+      - if: steps.ready.outputs.go == 'yes'
+        uses: actions/checkout@v5
+      - if: steps.ready.outputs.go == 'yes'
+        uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - if: steps.ready.outputs.go == 'yes'
+        run: npm install --no-audit --no-fund --prefix autopilot
+      - if: steps.ready.outputs.go == 'yes'
+        run: node autopilot/run.mjs --notify

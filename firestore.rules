@@ -38,6 +38,12 @@ service cloud.firestore {
     function portalFlag(k, dflt) { return !exists(portalPath()) ? dflt : get(portalPath()).data.get(k, dflt); }
     function sitePath() { return /databases/$(database)/documents/public/site; }
     function siteList(k) { return !exists(sitePath()) ? [] : get(sitePath()).data.get(k, []); }
+    // a version-history entry: who, when, what changed — written once, never changed
+    function historyOk() {
+      return request.resource.data.keys().hasOnly(['at', 'by', 'changes', 'reason', 'version'])
+        && request.resource.data.by == myEmail() && request.resource.data.at == request.time
+        && request.resource.data.changes is map && shortText(request.resource.data, 'reason', 200);
+    }
     function canPublish() { return isAdmin() || (isStaff() && portalFlag('trainersPublish', true) == true); }
     // India time, minutes after midnight
     function istMinutes() {
@@ -153,6 +159,13 @@ service cloud.firestore {
             && request.resource.data.deleteRequestedAt == request.time);
 
       allow delete: if isAdmin();
+      match /history/{h} {
+        allow read: if isAdmin();
+        allow create: if isStaff() && historyOk();
+        allow update: if false;
+        // personal data: removed only together with the student (erasure on request / start fresh), never on its own
+        allow delete: if isAdmin() && !exists(/databases/$(database)/documents/students/$(uid));
+      }
     }
 
     // ---------- age proof (Aadhaar / birth certificate / voter card): only the student and admins ----------
@@ -199,7 +212,13 @@ service cloud.firestore {
             || (request.resource.data.shot is string && request.resource.data.shot.size() <= 200000
                 && request.resource.data.shot.matches('^data:image/jpeg;base64,[A-Za-z0-9+/=]+$')))
         && request.resource.data.createdAt == request.time;
-      allow update, delete: if isAdmin();
+      allow update: if isAdmin();
+      allow delete: if false;   // books of account: a receipt is cancelled ("void"), never deleted
+      match /history/{h} {
+        allow read: if isAdmin();
+        allow create: if isStaff() && historyOk();
+        allow update, delete: if false;
+      }
     }
 
     // ---------- attendance: one document per student per day, id = uid_YYYY-MM-DD ----------
@@ -303,7 +322,9 @@ service cloud.firestore {
       allow read: if signedIn();
       allow write: if isAdmin() && (id != 'autopilot' || (
         request.resource.data.keys().hasOnly(['enabled', 'expireMembers', 'closeSession', 'graceDays', 'feeReminders', 'feeDay', 'renewalReminders',
-                                               'meetingReminders', 'birthdayWishes', 'cleanHolidays', 'deleteProofs', 'proofDays', 'cleanMessages', 'email', 'dailySummary'])
+                                               'meetingReminders', 'birthdayWishes', 'cleanHolidays', 'deleteProofs', 'proofDays', 'cleanMessages', 'email', 'dailySummary',
+                                               'dataHealth', 'autoFix', 'sealLog', 'absenceAlerts', 'absenceDays', 'staleApplications', 'weeklyReport', 'monthlyReport', 'push'])
+        && (!('absenceDays' in request.resource.data) || (request.resource.data.absenceDays is int && request.resource.data.absenceDays >= 3 && request.resource.data.absenceDays <= 60))
         && (!('graceDays' in request.resource.data) || (request.resource.data.graceDays is int && request.resource.data.graceDays >= 0 && request.resource.data.graceDays <= 60))
         && (!('feeDay' in request.resource.data) || (request.resource.data.feeDay is int && request.resource.data.feeDay >= 1 && request.resource.data.feeDay <= 28))
         && (!('proofDays' in request.resource.data) || (request.resource.data.proofDays is int && request.resource.data.proofDays >= 1 && request.resource.data.proofDays <= 365))))
@@ -375,6 +396,25 @@ service cloud.firestore {
     match /autopilot/{id} {
       allow read: if isAdmin();
       allow write: if false;
+    }
+
+    // ---------- daily seals of the activity log (written only by Autopilot) ----------
+    match /audit_seals/{day} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // ---------- phone notification sign-ups (one per device) ----------
+    match /pushTokens/{id} {
+      allow read, delete: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow create, update: if signedIn()
+        && request.resource.data.keys().hasOnly(['token', 'uid', 'email', 'at', 'ua'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.email == request.auth.token.email.lower()
+        && request.resource.data.token is string && request.resource.data.token.size() <= 4096
+        && shortText(request.resource.data, 'ua', 120)
+        && request.resource.data.at == request.time
+        && (resource == null || resource.data.uid == request.auth.uid);
     }
 
     // ---------- activity log: staff add entries; nobody can change or delete them ----------

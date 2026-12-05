@@ -3,6 +3,9 @@
 //  Runs every morning on GitHub Actions (free) and does the routine work:
 //  expire memberships, close finished sessions, send reminders and birthday
 //  wishes, tidy holidays and old messages, delete age proofs after admission,
+//  check every record for problems (and repair the safe ones), seal the
+//  activity log, follow up absent students and stale applications, send
+//  weekly and monthly reports, push notifications to phones,
 //  and write a daily summary. What it may do is chosen in
 //  Staff portal → Settings → Autopilot.
 //
@@ -12,9 +15,15 @@
 // =====================================================================
 import { initializeApp, cert } from "firebase-admin/app";
 import { getFirestore, FieldValue, Timestamp } from "firebase-admin/firestore";
+import { createHash } from "node:crypto";
+
+// `node run.mjs --notify` only delivers new messages to phones (runs every 15 minutes)
+const NOTIFY_ONLY = process.argv.includes("--notify");
 
 const DEFAULTS = { enabled: true, expireMembers: true, closeSession: true, graceDays: 7, feeReminders: true, feeDay: 5, renewalReminders: true,
-  meetingReminders: true, birthdayWishes: true, cleanHolidays: true, deleteProofs: true, proofDays: 30, cleanMessages: true, email: true, dailySummary: true };
+  meetingReminders: true, birthdayWishes: true, cleanHolidays: true, deleteProofs: true, proofDays: 30, cleanMessages: true, email: true, dailySummary: true,
+  dataHealth: true, autoFix: true, sealLog: true, absenceAlerts: true, absenceDays: 10, staleApplications: true, weeklyReport: true, monthlyReport: true, push: true };
+const BATCHES = ["Morning 6:00 AM", "Morning 6:40 AM", "Morning 7:20 AM", "Evening 4:00 PM", "Evening 4:40 PM", "Evening 5:20 PM", "Night 8:00 PM"];
 const SITE = process.env.SITE_URL || "https://raja2025-tech.github.io/Dreamer-Swimming-Foundation/";   // set the SITE_URL repository variable after moving to the custom domain
 
 // ---------- connect
@@ -57,6 +66,60 @@ async function job(name, on, fn) {
   try { await fn(); } catch (e) { problems.push(`${name}: ${e.message}`); console.error(`✗ ${name}:`, e); }
 }
 
+
+// ---------- phone notifications: deliver every message that hasn't been pushed yet
+async function deliverPush() {
+  const since = Timestamp.fromDate(new Date(Math.min(now.getTime(), Date.now()) - 3 * 86400000));   // messages are stamped with the real clock
+  const snap = await db.collection("messages").where("at", ">=", since).get();
+  const todo = snap.docs.filter((d) => !d.data().pushed);
+  if (!todo.length) return { messages: 0, sent: 0 };
+  const tokens = (await db.collection("pushTokens").get()).docs.map((d) => Object.assign({ ref: d.ref }, d.data()));
+  if (!tokens.length) { await Promise.all(todo.map((d) => d.ref.update({ pushed: true, pushCount: 0 }))); return { messages: todo.length, sent: 0 }; }
+  const studs = Object.fromEntries((await db.collection("students").get()).docs.map((d) => [d.id, d.data()]));
+  const staffDocs = Object.fromEntries((await db.collection("staff").get()).docs.map((d) => [d.id, d.data()]));
+  const isStaff = (t) => staffDocs[t.email] && staffDocs[t.email].active;
+  const wants = (m, t) => {
+    const st = studs[t.uid];
+    switch (m.audience) {
+      case "everyone": return true;
+      case "students": return !!st && st.status === "active";
+      case "batch": return !!st && st.status === "active" && st.batch === m.batch;
+      case "student": return t.uid === m.uid;
+      case "staff": return !!isStaff(t);
+      case "admins": return !!isStaff(t) && staffDocs[t.email].role === "admin";
+      default: return false;
+    }
+  };
+  let messaging = null, sent = 0;
+  if (!emulator) { const { getMessaging } = await import("firebase-admin/messaging"); messaging = getMessaging(); }
+  const dead = new Set();
+  for (const d of todo) {
+    const m = d.data(), to = tokens.filter((t) => !dead.has(t.token) && wants(m, t));
+    const url = ["staff", "admins"].includes(m.audience) ? "admin.html" : "student.html";
+    const data = { title: String(m.title || "Dreamer Swimming Foundation").slice(0, 80), body: String(m.body || "").slice(0, 200), url, tag: d.id.slice(0, 60) };
+    if (messaging && to.length) {
+      for (let i = 0; i < to.length; i += 500) {
+        const part = to.slice(i, i + 500);
+        const res = await messaging.sendEach(part.map((t) => ({ token: t.token, data, webpush: { headers: { Urgency: "high", TTL: "86400" } } })));
+        res.responses.forEach((r, k) => { if (r.success) sent++; else if (/registration-token-not-registered|invalid-argument|invalid-registration-token/.test((r.error && r.error.code) || "")) dead.add(part[k].token); });
+      }
+    } else sent += to.length;   // emulator: count who would receive it
+    await d.ref.update({ pushed: true, pushCount: to.length, pushedAt: FieldValue.serverTimestamp() });
+  }
+  for (const t of tokens.filter((x) => dead.has(x.token))) await t.ref.delete();
+  return { messages: todo.length, sent, removedDevices: dead.size };
+}
+
+if (NOTIFY_ONLY) {
+  const cfgN = await db.doc("settings/autopilot").get();
+  const c = Object.assign({}, DEFAULTS, cfgN.exists ? cfgN.data() : {});
+  if (!c.enabled || !c.push) { console.log("Phone notifications are switched off."); process.exit(0); }
+  const r = await deliverPush();
+  await db.doc("autopilot/push").set({ lastRun: FieldValue.serverTimestamp(), ...r });
+  console.log(`Notify: ${r.messages} message(s), ${r.sent} notification(s) sent.`);
+  process.exit(0);
+}
+
 // ---------- load everything once
 const cfgSnap = await db.doc("settings/autopilot").get();
 const cfg = Object.assign({}, DEFAULTS, cfgSnap.exists ? cfgSnap.data() : {});
@@ -70,7 +133,7 @@ if (!cfg.enabled) {
   console.log("Autopilot is switched off in Settings."); process.exit(0);
 }
 
-const students = await all("students");
+let students = await all("students");
 const active = students.filter((s) => s.status === "active");
 const staff = await all("staff");
 
@@ -106,7 +169,7 @@ await job("Fee reminders", cfg.feeReminders, async () => {
   if (+today.slice(8, 10) < (+cfg.feeDay || 5)) return;
   const month = today.slice(0, 7);
   const pays = await all("payments");
-  const paid = new Set(pays.filter((p) => p.status !== "rejected" && p.items && p.items.Subscription > 0
+  const paid = new Set(pays.filter((p) => !["rejected", "void"].includes(p.status) && p.items && p.items.Subscription > 0
     && (String(p.purpose || "").includes(monthLabel) || (!/\(/.test(p.purpose || "") && istDay(toDate(p.createdAt) || now).slice(0, 7) === month))).map((p) => p.uid));
   let n = 0;
   for (const s of active.filter((x) => x.status === "active" && !paid.has(x.id) && (!x.validTill || x.validTill >= today))) {
@@ -181,7 +244,138 @@ await job("Clear old messages", cfg.cleanMessages, async () => {
   if (old.size) say(`Cleared ${old.size} old notification(s).`);
 });
 
-// 10. daily summary for admins
+
+// 10. data health: check every record, repair what is safe, list the rest for the office
+const health = [];
+const warn = (text) => health.push({ level: "warning", text }), err = (text) => health.push({ level: "error", text });
+let pays = null;
+await job("Data health", cfg.dataHealth, async () => {
+  students = await all("students");   // fresh copy: earlier jobs may have changed statuses
+  pays = await all("payments");
+  const roster = Object.fromEntries((await all("roster")).map((r) => [r.id, r]));
+  const portalNow = (await db.doc("settings/portal").get()).data() || {};
+  const ssDoc = portalNow.sessionId ? await db.doc(`sessions/${portalNow.sessionId}`).get() : null;
+  const ss = ssDoc && ssDoc.exists ? ssDoc.data() : null;
+  const fixes = [];
+  // students
+  const ids = {};
+  for (const s of students) {
+    if (s.studentId) (ids[s.studentId] = ids[s.studentId] || []).push(s.name);
+    if (s.status === "active" && !s.studentId) err(`${s.name} is active but has no Student ID.`);
+    if (s.status === "active" && s.batch && !BATCHES.includes(s.batch)) warn(`${s.name} has an unknown batch “${s.batch}”.`);
+    if (s.status === "active" && !s.validTill) {
+      if (cfg.autoFix && ss && ss.status === "open") { await db.doc(`students/${s.id}`).update({ validTill: ss.end }); fixes.push(`set “valid till” for ${s.name} to the session end`); }
+      else warn(`${s.name} is active but has no “valid till” date.`);
+    }
+    if (s.studentId) {
+      const r = roster[s.id], want = { name: s.name, studentId: s.studentId, program: s.program || "", batch: s.batch || "", status: s.status };
+      if (!r || ["name", "studentId", "program", "batch", "status"].some((k) => (r[k] || "") !== want[k])) {
+        if (cfg.autoFix) { await db.doc(`roster/${s.id}`).set(want); fixes.push(`synced the trainers' list for ${s.name}`); } else warn(`Trainers' list is out of date for ${s.name}.`);
+      }
+    }
+  }
+  Object.entries(ids).filter(([, v]) => v.length > 1).forEach(([id, v]) => err(`Student ID ${id} is used by ${v.length} students (${v.join(", ")}).`));
+  for (const id of Object.keys(roster)) if (!students.some((s) => s.id === id)) { if (cfg.autoFix) { await db.doc(`roster/${id}`).delete(); fixes.push("removed a trainers' list entry for a deleted student"); } }
+  // orphan age proofs
+  for (const r of await db.collection("proofs").listDocuments()) if (!students.some((s) => s.id === r.id)) { if (cfg.autoFix) { await r.delete(); fixes.push("deleted an age proof with no student (privacy)"); } else warn("An age proof belongs to no student."); }
+  // payments: numbering, amounts, waiting too long
+  const billed = pays.filter((p) => p.billNo).map((p) => +p.billNo).sort((a, b) => a - b);
+  const dupBills = billed.filter((n, i) => i && n === billed[i - 1]);
+  if (dupBills.length) err(`Bill number(s) used twice: ${[...new Set(dupBills)].join(", ")}.`);
+  // small gaps mean a receipt went missing; a big jump is the office continuing from a paper bill book
+  const missing = []; for (let i = 1; i < billed.length; i++) if (billed[i] - billed[i - 1] <= 20) for (let n = billed[i - 1] + 1; n < billed[i] && missing.length < 20; n++) missing.push(n);
+  if (missing.length) err(`Gap in bill numbers: ${missing.join(", ")} missing. Every receipt number must be accounted for (cancel a receipt instead of deleting it).`);
+  pays.filter((p) => p.status === "verified" && !p.billNo).forEach((p) => warn(`A verified payment of ${p.name} (Rs. ${p.amount}) has no bill number.`));
+  pays.filter((p) => p.items && Object.values(p.items).reduce((a, b) => a + (+b || 0), 0) !== +p.amount).forEach((p) => err(`Payment of ${p.name} (Rs. ${p.amount}) doesn't add up to its fee heads.`));
+  const oldPending = pays.filter((p) => p.status === "pending" && toDate(p.createdAt) && now - toDate(p.createdAt) > 3 * 86400000);
+  if (oldPending.length) warn(`${oldPending.length} payment(s) have waited more than 3 days for checking.`);
+  // certificates and attendance
+  const certs = await all("certificates");
+  for (const c of certs) if (!(await db.doc(`cert_public/${c.id}`).get()).exists) warn(`Certificate ${c.id} can't be verified publicly (public copy missing).`);
+  const recentAtt = await db.collection("attendance").where("day", ">=", addDays(today, -30)).get();
+  const known = new Set(students.map((s) => s.id));
+  const stray = recentAtt.docs.filter((d) => !known.has(d.data().uid) && d.data().uid !== "erased").length;
+  if (stray) warn(`${stray} attendance record(s) in the last 30 days belong to no student.`);
+  if (ss && ss.status === "open" && ss.end < addDays(today, -1) && !cfg.closeSession) warn(`${ss.name} ended on ${nice(ss.end)} but is still open.`);
+  if (fixes.length) say(`Repaired ${fixes.length} thing(s): ${[...new Set(fixes)].slice(0, 6).join("; ")}.`);
+  if (health.length) say(`Data health: ${health.length} item(s) need a look (see Overview → Data health).`);
+});
+
+// 11. seal yesterday's activity log, and check older seals still match (tamper detection)
+await job("Seal activity log", cfg.sealLog, async () => {
+  const start = (day) => new Date(day + "T00:00:00+05:30");
+  const hashDay = async (day) => {
+    const snap = await db.collection("audit").where("at", ">=", Timestamp.fromDate(start(day))).where("at", "<", Timestamp.fromDate(start(addDays(day, 1)))).get();
+    const lines = snap.docs.map((d) => { const x = d.data(); return [d.id, toDate(x.at).toISOString(), x.by, x.action, x.target, x.detail].join("|"); }).sort();
+    return { count: lines.length, hash: createHash("sha256").update(lines.join("\n")).digest("hex") };
+  };
+  const ref = db.doc(`audit_seals/${yesterday}`);
+  if (!(await ref.get()).exists) { const h = await hashDay(yesterday); await ref.set(Object.assign({ day: yesterday, sealedAt: FieldValue.serverTimestamp() }, h)); say(`Sealed the activity log for ${nice(yesterday)} (${h.count} entries).`); }
+  const seals = await db.collection("audit_seals").orderBy("day", "desc").limit(31).get();
+  for (const d of seals.docs.slice(1)) {
+    const x = d.data(), h = await hashDay(x.day);
+    if (h.hash !== x.hash) err(`Activity log for ${nice(x.day)} was altered after it was sealed (${x.count} entries sealed, ${h.count} now). Check who has Firebase console access.`);
+  }
+});
+
+// 12. students who haven't come for a while
+await job("Absence alerts", cfg.absenceAlerts, async () => {
+  const days = +cfg.absenceDays || 10, from = addDays(today, -days);
+  if (!(portal.sessionId && (await db.doc(`sessions/${portal.sessionId}`).get()).data()?.status === "open")) return;
+  const seen = new Set((await db.collection("attendance").where("day", ">=", from).get()).docs.map((d) => d.data().uid));
+  const week = today.slice(0, 4) + "-" + Math.ceil((+new Date(today) - +new Date(today.slice(0, 4) + "-01-01")) / 604800000 + 1);
+  const away = students.filter((s) => s.status === "active" && !seen.has(s.id) && toDate(s.approvedAt) && now - toDate(s.approvedAt) > days * 86400000);
+  let n = 0;
+  for (const s of away) {
+    const body = `Hello ${s.name}, we haven't seen you at the pool for over ${days} days. Is everything all right? Regular practice keeps the progress going — see you at your batch (${s.batch || "any batch"})! If you need a break or a different batch, just tell the office.`;
+    if (await sendOnce(`auto_absent_${s.id}_${week}`, { kind: "absent", audience: "student", uid: s.id, title: "We miss you at the pool", body })) { n++; mails.push({ to: s.email, subject: "We miss you at the pool — Dreamer Swimming Foundation", text: body }); }
+  }
+  if (n) say(`Checked on ${n} student(s) absent for ${days}+ days: ${away.map((s) => s.name).slice(0, 8).join(", ")}.`);
+});
+
+// 13. applications that stopped half-way
+await job("Stale applications", cfg.staleApplications, async () => {
+  let n = 0;
+  for (const s of students.filter((x) => x.status === "applied" && toDate(x.createdAt))) {
+    const age = (now - toDate(s.createdAt)) / 86400000;
+    if (age > 60) { warn(`${s.name}'s application has waited ${Math.round(age)} days without the fee.`); continue; }
+    if (age < 7) continue;
+    const body = `Hello ${s.name}, your admission form is saved but the admission fee hasn't been paid yet. Open the Student portal to pay by UPI, or contact the office if you need help.`;
+    if (await sendOnce(`auto_stale_${s.id}`, { kind: "stale", audience: "student", uid: s.id, title: "Finish your admission", body })) { n++; mails.push({ to: s.email, subject: "Finish your admission — Dreamer Swimming Foundation", text: body }); }
+  }
+  if (n) say(`Reminded ${n} applicant(s) to finish their admission.`);
+});
+
+// 14. weekly report (Mondays) and monthly accounts (1st of the month) for admins
+const inRange = (p, a, b) => { const d = toDate(p.verifiedAt); return d && istDay(d) >= a && istDay(d) <= b; };
+const byHead = (list) => { const o = {}; list.forEach((p) => Object.entries(p.items || {}).forEach(([k, v]) => (o[k] = (o[k] || 0) + (+v || 0)))); return o; };
+const headLines = (o) => Object.entries(o).map(([k, v]) => `   ${k}: Rs. ${v.toLocaleString("en-IN")}`).join("\n") || "   —";
+await job("Weekly report", cfg.weeklyReport && new Date(today + "T12:00:00Z").getUTCDay() === 1, async () => {
+  const a = addDays(today, -7), b = yesterday;
+  pays = pays || await all("payments");
+  const ok = pays.filter((p) => p.status === "verified" && inRange(p, a, b)), total = ok.reduce((x, p) => x + (+p.amount || 0), 0);
+  const att = await db.collection("attendance").where("day", ">=", a).where("day", "<=", b).get();
+  const joined = students.filter((s) => toDate(s.approvedAt) && istDay(toDate(s.approvedAt)) >= a && istDay(toDate(s.approvedAt)) <= b);
+  const body = `Week ${nice(a)} – ${nice(b)}\n\n• Check-ins: ${att.size}\n• New / re-admitted students: ${joined.length}\n• Fees received: Rs. ${total.toLocaleString("en-IN")} (${ok.length} receipt(s))\n${headLines(byHead(ok))}\n• Active students now: ${students.filter((s) => s.status === "active").length}`;
+  if (await sendOnce(`auto_week_${today}`, { kind: "report", audience: "admins", title: `Weekly report: ${att.size} check-ins, Rs. ${total.toLocaleString("en-IN")} received`, body })) {
+    staff.filter((x) => x.active && x.role === "admin").forEach((x) => mails.push({ to: x.id, subject: "Weekly report — Dreamer Swimming Foundation", text: body }));
+    say("Sent the weekly report to admins.");
+  }
+});
+await job("Monthly accounts", cfg.monthlyReport && today.slice(8, 10) === "01", async () => {
+  const b = yesterday, a = b.slice(0, 8) + "01", label = new Date(a + "T12:00:00Z").toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" });
+  pays = pays || await all("payments");
+  const ok = pays.filter((p) => p.status === "verified" && inRange(p, a, b)), voided = pays.filter((p) => p.status === "void" && toDate(p.voidAt) && istDay(toDate(p.voidAt)) >= a && istDay(toDate(p.voidAt)) <= b);
+  const nums = ok.map((p) => +p.billNo).filter(Boolean).sort((x, y) => x - y), total = ok.reduce((x, p) => x + (+p.amount || 0), 0);
+  const upi = ok.filter((p) => p.method === "upi").reduce((x, p) => x + (+p.amount || 0), 0);
+  const body = `Accounts for ${label}\n\n• Receipts: ${ok.length}${nums.length ? ` (Bill No. ${nums[0]} to ${nums[nums.length - 1]})` : ""}\n• Total received: Rs. ${total.toLocaleString("en-IN")} (UPI Rs. ${upi.toLocaleString("en-IN")}, cash Rs. ${(total - upi).toLocaleString("en-IN")})\n${headLines(byHead(ok))}\n• Cancelled receipts: ${voided.length}${voided.length ? " — " + voided.map((p) => `No. ${p.billNo}: ${p.voidReason || ""}`).join("; ") : ""}\n\nDownload the full list from Staff portal → Payments → Export CSV for the auditor.`;
+  if (await sendOnce(`auto_month_${a.slice(0, 7)}`, { kind: "report", audience: "admins", title: `${label}: Rs. ${total.toLocaleString("en-IN")} received in ${ok.length} receipt(s)`, body })) {
+    staff.filter((x) => x.active && x.role === "admin").forEach((x) => mails.push({ to: x.id, subject: `Accounts for ${label} — Dreamer Swimming Foundation`, text: body }));
+    say(`Sent the ${label} accounts summary to admins.`);
+  }
+});
+
+// 15. daily summary for admins
 let summary = null;
 await job("Daily summary", cfg.dailySummary, async () => {
   const pays = await all("payments");
@@ -192,8 +386,11 @@ await job("Daily summary", cfg.dailySummary, async () => {
     attendanceYesterday: att.size,
     activeStudents: students.filter((s) => s.status === "active").length,
     deletionRequests: students.filter((s) => s.deleteRequested).length,
+    healthItems: health.length,
   };
-  const text = `Good morning! Here is today's summary (${nice(today)}):\n\n• New applications / re-admissions waiting: ${summary.applications}\n• Payments to check: ${summary.paymentsToCheck}\n• Students who came yesterday: ${summary.attendanceYesterday}\n• Active students: ${summary.activeStudents}\n${summary.deletionRequests ? `• Data deletion requests: ${summary.deletionRequests} (please handle within 30 days)\n` : ""}\nWhat Autopilot did today:\n${actions.length ? actions.map((a) => "• " + a).join("\n") : "• Nothing needed today."}\n\nOpen the Staff portal: ${SITE}admin.html`;
+  const text = `Good morning! Here is today's summary (${nice(today)}):\n\n• New applications / re-admissions waiting: ${summary.applications}\n• Payments to check: ${summary.paymentsToCheck}\n• Students who came yesterday: ${summary.attendanceYesterday}\n• Active students: ${summary.activeStudents}\n${summary.deletionRequests ? `• Data deletion requests: ${summary.deletionRequests} (please handle within 30 days)\n` : ""}\n${health.length ? `Needs a look (${health.length}):\n${health.slice(0, 10).map((h) => (h.level === "error" ? "⛔ " : "⚠️ ") + h.text).join("\n")}\n\n` : ""}What Autopilot did today:\n${actions.length ? actions.map((a) => "• " + a).join("\n") : "• Nothing needed today."}\n\nOpen the Staff portal: ${SITE}admin.html`;
+  if (summary.applications || summary.paymentsToCheck || health.length || summary.deletionRequests)
+    await sendOnce(`auto_summary_${today}`, { kind: "summary", audience: "admins", title: `Today: ${summary.applications} application(s), ${summary.paymentsToCheck} payment(s) to check${health.length ? `, ${health.length} data item(s)` : ""}`, body: text.slice(0, 1900) });
   staff.filter((x) => x.active && x.role === "admin").forEach((a) => mails.push({ to: a.id, subject: `Daily summary — ${summary.applications} applications, ${summary.paymentsToCheck} payments to check`, text }));
 });
 
@@ -211,8 +408,12 @@ if (cfg.email && process.env.SMTP_USER && process.env.SMTP_PASS && mails.length)
   } catch (e) { problems.push("Email: " + e.message); }
 }
 
+// ---------- phone notifications for everything created today (and anything staff sent)
+let pushRes = null;
+await job("Phone notifications", cfg.push, async () => { pushRes = await deliverPush(); if (pushRes.sent) say(`Sent ${pushRes.sent} phone notification(s) for ${pushRes.messages} message(s).`); });
+
 // ---------- status + activity log
-await db.doc("autopilot/status").set({ lastRun: FieldValue.serverTimestamp(), ok: problems.length === 0, today, actions: actions.concat(problems.map((p) => "Problem — " + p)), summary, emails: sent });
+await db.doc("autopilot/status").set({ lastRun: FieldValue.serverTimestamp(), ok: problems.length === 0, today, actions: actions.concat(problems.map((p) => "Problem — " + p)), summary, emails: sent, health, push: pushRes, version: "3.0.0" });
 await db.collection("audit").add({ at: FieldValue.serverTimestamp(), by: "autopilot", action: "Autopilot run", target: `${actions.length} action(s)`, detail: (actions.concat(problems)).join(" | ").slice(0, 300) });
 console.log(problems.length ? `Finished with ${problems.length} problem(s).` : "Finished.");
 process.exit(problems.length ? 1 : 0);

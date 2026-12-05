@@ -185,6 +185,34 @@ await t("a student can ask for their data to be deleted", () => assertSucceeds(u
 await t("a student can download their own attendance", () => assertSucceeds(getDocs(query(collection(STU(), "attendance"), where("uid", "==", "stu1")))));
 await t("a student can list their own payments", () => assertSucceeds(getDocs(query(collection(STU(), "payments"), where("uid", "==", "stu1")))));
 
+// ---------- audit rules (v3): receipts are never deleted, history is permanent, seals and push tokens
+await t("a payment can't be deleted, even by an admin", () => assertFails(deleteDoc(doc(ADM(), "payments/upi_431234567890"))));
+await t("admin can cancel a receipt (void with reason)", () => assertSucceeds(updateDoc(doc(ADM(), "payments/upi_431234567890"), { status: "void", voidReason: "Entered twice", voidBy: "admin@gmail.com", voidAt: serverTimestamp() })));
+const HIST = (o = {}) => Object.assign({ at: serverTimestamp(), by: "admin@gmail.com", changes: { status: { from: "verified", to: "void" } }, reason: "Entered twice", version: "3.0.0" }, o);
+await t("staff change history can be written in your own name", () => assertSucceeds(setDoc(doc(ADM(), "payments/upi_431234567890/history/h1"), HIST())));
+await t("history can't be written in someone else's name", () => assertFails(setDoc(doc(TRN(), "students/stu1/history/h2"), HIST())));
+await t("history can't be back-dated", () => assertFails(setDoc(doc(ADM(), "students/stu1/history/h3"), HIST({ at: new Date("2020-01-01") }))));
+await t("history can't be edited or deleted", async () => { await assertFails(updateDoc(doc(ADM(), "payments/upi_431234567890/history/h1"), { reason: "x" })); await assertFails(deleteDoc(doc(ADM(), "payments/upi_431234567890/history/h1"))); });
+await t("a student's history can't be deleted while the student exists", async () => {
+  await env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), "students/stu1/history/hx"), { at: new Date(), by: "admin@gmail.com", changes: {}, reason: "", version: "3.0.0" }));
+  await assertFails(deleteDoc(doc(ADM(), "students/stu1/history/hx")));
+});
+await t("students can't read change history", () => assertFails(getDocs(collection(STU(), "payments/upi_431234567890/history"))));
+await t("trainers can't read change history", () => assertFails(getDocs(collection(TRN(), "students/stu1/history"))));
+await t("students can't write change history", () => assertFails(setDoc(doc(STU(), "students/stu1/history/h4"), HIST({ by: "kid@gmail.com" }))));
+await t("nobody can write an audit seal from the browser", () => assertFails(setDoc(doc(ADM(), "audit_seals/" + TODAY), { day: TODAY, hash: "x", count: 1 })));
+await t("admin can read audit seals", () => assertSucceeds(getDocs(collection(ADM(), "audit_seals"))));
+await t("trainers can't read audit seals", () => assertFails(getDocs(collection(TRN(), "audit_seals"))));
+const TOK = (o = {}) => Object.assign({ token: "fcm-token-abc", uid: "stu1", email: "kid@gmail.com", at: serverTimestamp(), ua: "Android Chrome" }, o);
+await t("a student can turn on phone notifications", () => assertSucceeds(setDoc(doc(STU(), "pushTokens/tokhash1"), TOK())));
+await t("a device can't be registered for someone else", () => assertFails(setDoc(doc(X(), "pushTokens/tokhash2"), TOK())));
+await t("someone else can't take over a registered device", () => assertFails(setDoc(doc(X(), "pushTokens/tokhash1"), TOK({ uid: "x", email: "x@gmail.com" }))));
+await t("someone else can't read a device token", () => assertFails(getDoc(doc(X(), "pushTokens/tokhash1"))));
+await t("extra fields in a device token are refused", () => assertFails(setDoc(doc(STU(), "pushTokens/tokhash3"), TOK({ role: "admin" }))));
+await t("admin can see registered devices", () => assertSucceeds(getDoc(doc(ADM(), "pushTokens/tokhash1"))));
+await t("Autopilot settings accept the new switches", () => assertSucceeds(setDoc(doc(ADM(), "settings/autopilot"), { enabled: true, dataHealth: true, autoFix: true, sealLog: true, absenceAlerts: true, absenceDays: 10, staleApplications: true, weeklyReport: true, monthlyReport: true, push: true })));
+await t("absence days must be sensible", () => assertFails(setDoc(doc(ADM(), "settings/autopilot"), { enabled: true, absenceDays: 1 })));
+
 await env.cleanup();
 const fails = results.filter((r) => r[0] === "FAIL");
 const out = results.map((r) => r.join("  ")).join("\n") + `\n\nRULES: ${results.length - fails.length} passed, ${fails.length} failed\n`;

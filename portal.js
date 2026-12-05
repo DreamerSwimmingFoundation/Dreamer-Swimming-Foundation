@@ -9,6 +9,14 @@ const FBC = CFG.firebase || {};
 const root = document.getElementById("app");
 const KIND = root ? root.dataset.portal : "";
 
+const APP_VERSION = "3.0.0";
+const CHANGELOG = [
+  ["3.0.0", "Audit-ready records: receipts are cancelled, never deleted; every change keeps its old version; daily sealed activity log. Smarter Autopilot with data-health checks and phone notifications."],
+  ["2.6.0", "Re-admission, notification bell, parents' and trainers' meetings with replies, Autopilot."],
+  ["2.5.0", "Sessions, website banner and holidays, needs-attention panel, backup."],
+  ["2.4.0", "Settings controls, activity log, start fresh, separate staff and student sign-in."],
+  ["2.3.0", "Paper-style admission form, bill-book receipts, fixed QR attendance within 20 m."],
+];
 const POOL = { lat: 22.7258249, lng: 88.476228 };      // default check-in point until an admin sets it at the pool
 const CHECKIN_RADIUS_M = 20;                            // keep in sync with firestore.rules
 // fee heads, exactly as printed in the BDSF bill book
@@ -78,6 +86,32 @@ async function publishSite(extra = {}) {
 }
 async function getSite() { try { const d = await F.getDoc(F.doc(db, "public", "site")); return d.exists() ? d.data() : {}; } catch (e) { return {}; } }
 const waLink = (phone, text) => `https://wa.me/91${String(phone || "").replace(/\D/g, "").slice(-10)}?text=${encodeURIComponent(text)}`;
+
+
+// ---------- version history: every staff change keeps the old values (audit trail, cannot be edited or deleted)
+const HIDE_IN_HISTORY = new Set(["photo", "shot", "updatedAt", "createdAt", "verifiedAt", "approvedAt", "readmitAt"]);
+function diffFields(before, after) {
+  const out = {};
+  Object.keys(after || {}).forEach((k) => {
+    if (HIDE_IN_HISTORY.has(k)) { if (k === "photo" && before && before.photo !== after.photo) out.photo = { from: "(old photo)", to: "(new photo)" }; return; }
+    const a = before ? before[k] : undefined, b = after[k];
+    if (b && typeof b === "object" && !Array.isArray(b) && !(b instanceof Date) && typeof b.toDate !== "function" && !Object.keys(b).length) return;
+    const str = (v) => (v == null ? "" : typeof v === "object" ? JSON.stringify(v) : String(v)).slice(0, 200);
+    if (str(a) !== str(b)) out[k] = { from: str(a), to: str(b) };
+  });
+  return out;
+}
+function addHistory(writer, col, id, before, after, reason) {
+  const changes = diffFields(before, after);
+  if (!Object.keys(changes).length) return;
+  writer.set(F.doc(F.collection(db, col, id, "history")), { at: F.serverTimestamp(), by: (user.email || "").toLowerCase(), changes, reason: String(reason || "").slice(0, 200), version: APP_VERSION });
+}
+async function showHistory(col, id, title) {
+  let rows = [];
+  try { rows = (await F.getDocs(F.collection(db, col, id, "history"))).docs.map((d) => d.data()).sort(byNewest("at")); } catch (e) { return toast(errText(e), "error"); }
+  modal(`<h3>Change history</h3><p class="form-note">${esc(title)} · every change is kept and can't be edited or deleted.</p>
+    ${rows.length ? rows.map((r) => `<div class="hist-row"><p><b>${fmtDate(r.at)} ${fmtTime(r.at)}</b> · ${esc(r.by)}${r.reason ? ` · <i>${esc(r.reason)}</i>` : ""}</p><ul class="plain-list">${Object.entries(r.changes || {}).map(([k, v]) => `<li><b>${esc(k)}</b>: <s>${esc(v.from || "—")}</s> → ${esc(v.to || "—")}</li>`).join("")}</ul></div>`).join("") : `<p class="empty">No changes recorded yet.</p>`}`);
+}
 
 // tamper-proof activity log (staff can add entries, nobody can edit or delete them)
 function logAct(action, target = "", detail = "") {
@@ -188,7 +222,7 @@ function formError(form, msg) {
 const badge = (status) => {
   const map = { applied: ["Application received", "info"], fee_submitted: ["Fee submitted", "info"], active: ["Active", "ok"],
     inactive: ["Inactive", "muted"], rejected: ["Not approved", "bad"], not_verified: ["Not verified", "bad"], pending: ["Awaiting check", "warn"],
-    verified: ["Verified", "ok"], valid: ["Valid", "ok"], revoked: ["Revoked", "bad"], qr: ["QR", "info"], manual: ["Manual", "muted"] };
+    verified: ["Verified", "ok"], void: ["Cancelled", "bad"], readmit: ["Re-admission", "info"], valid: ["Valid", "ok"], revoked: ["Revoked", "bad"], qr: ["QR", "info"], manual: ["Manual", "muted"] };
   const [t, k] = map[status] || [status, "muted"];
   return `<span class="badge ${k}">${esc(t)}</span>`;
 };
@@ -281,7 +315,7 @@ function accountBar(extra = "", name = null, isNew = false) {
   const key = "dsf_welcomed_" + user.uid;
   try { if (!sessionStorage.getItem(key)) { sessionStorage.setItem(key, "1"); setTimeout(() => toast(hello + "!"), 50); } } catch (e) { /* private mode */ }
   return `<div class="account-bar"><span class="acc-who">${user.photoURL ? `<img src="${esc(user.photoURL)}" alt="" referrerpolicy="no-referrer">` : ""}<span><b class="hello">${esc(hello)}</b><small>${esc(user.email || "")}</small></span></span>
-    <span class="acc-actions">${bellHtml()}${extra}<button type="button" class="btn btn-outline btn-sm" data-signout>Sign out</button></span></div>`;
+    <span class="acc-actions"><small class="app-ver" title="Portal version">v${APP_VERSION}</small>${bellHtml()}${extra}<button type="button" class="btn btn-outline btn-sm" data-signout>Sign out</button></span></div>`;
 }
 function wireSignOut() {
   $$("[data-signout]").forEach((b) => (b.onclick = async () => { try { sessionStorage.removeItem("dsf_welcomed_" + user.uid); } catch (e) { /* ignore */ } setRole(null); await F.signOut(auth); if (location.search.includes("from=staff")) history.replaceState(null, "", location.pathname); }));
@@ -706,6 +740,7 @@ function dashboard() {
     ${me.status === "inactive" && S.portal.admissionsOpen ? `<section class="form-card wide readmit-cta"><div><h3>Come back for ${sessionOpen(S.session) ? esc(S.session.name) : "the new session"}</h3><p class="form-note">Re-admission keeps your Student ID (${esc(me.studentId || "")}), attendance history and certificates. Check your details, choose a batch and send the request.</p></div><button type="button" class="btn btn-coral" id="readmitGo">Apply for re-admission</button></section>` : ""}
     ${me.status === "readmit" ? `<section class="form-card wide readmit-cta"><div><h3>Re-admission requested</h3><p class="form-note">Sent ${fmtDate(me.readmitAt)} · ${esc(me.readmitProgram || me.program)} · ${esc(me.readmitBatch || "any batch")}. Pay the re-admission fee below (Pay a fee → Admission Fees); the office will confirm.</p></div><button type="button" class="btn btn-outline btn-sm" id="readmitCancel">Cancel request</button></section>` : ""}
     ${me.status === "inactive" ? `<p class="callout warn">Your membership is inactive${me.session && S.session && me.session !== S.session.id ? " (your last session has ended)" : ""}. ${sessionOpen(S.session) ? `<b>${esc(S.session.name)}</b> is open (${monthSpan(S.session.start, S.session.end)}). Contact the office or pay the subscription below to renew.` : "Contact the office to renew when the next session opens."}</p>` : ""}
+    ${me.status === "active" ? `<div class="push-row">${pushButton()}</div>` : ""}
     ${me.status === "active" && S.session ? `<p class="session-chip"><span>${esc(S.session.name)}</span> ${monthSpan(S.session.start, S.session.end)} · membership valid till ${fmtDate(me.validTill)}</p>` : ""}
     ${me.dob && me.dob.slice(5) === istDay().slice(5) ? `<div class="bday" role="status"><span class="bday-cake" aria-hidden="true">🎂</span><div><b>Happy birthday, ${esc(String(me.name).split(/\s+/)[0].charAt(0) + String(me.name).split(/\s+/)[0].slice(1).toLowerCase())}!</b><p>Everyone at Dreamer Swimming Foundation wishes you a wonderful year in the water.</p></div><span class="confetti" aria-hidden="true">${"<i></i>".repeat(14)}</span></div>` : ""}
     <nav class="jump" aria-label="Sections"><a href="#d-today">Today</a><a href="#d-att">Attendance</a><a href="#d-notices">Notices</a><a href="#d-certs">Certificates</a><a href="#payments">Payments</a><a href="#d-profile">My profile</a><a href="#d-privacy">My data</a></nav>
@@ -738,6 +773,7 @@ function dashboard() {
 
 async function wireDashboard() {
   if ($("#readmitGo")) $("#readmitGo").onclick = () => renderStudent("readmit");
+  wirePushButtons();
   if ($("#readmitCancel")) $("#readmitCancel").onclick = (ev) => busy(ev.currentTarget, "…", () => F.updateDoc(F.doc(db, "students", user.uid), { status: "inactive", updatedAt: F.serverTimestamp() })).then(() => studentPortal()).catch((e) => toast(errText(e), "error"));
   const me = S.me;
   const logo = await loadImage("assets/dsf-logo.png").catch(() => null);
@@ -996,7 +1032,12 @@ async function receiptPdf(p, st) {
   if (p.verifierName || p.verifiedBy) { doc.setFont("helvetica", "italic"); doc.setFontSize(8); doc.setTextColor(...INK); doc.text(pdfTxt(p.verifierName || p.verifiedBy), 510, 332, { align: "center" }); }
   doc.setFont("helvetica", "normal"); doc.setFontSize(6.8); doc.setTextColor(110, 110, 110);
   doc.text(`Total Rs. ${Number(p.amount || 0).toLocaleString("en-IN")}.00 · Paid by ${p.method === "upi" ? "UPI, UTR " + (p.utr || "") : "cash"} on ${fmtDate(p.createdAt)} · Verified ${fmtDate(p.verifiedAt)} · Computer-generated receipt`, 306, 366, { align: "center" });
-  doc.save(`receipt-${p.billNo || p.id}.pdf`);
+  if (p.status === "void") {
+    doc.setTextColor(200, 40, 40); doc.setFont("helvetica", "bold"); doc.setFontSize(54);
+    doc.text("CANCELLED", 306, 250, { align: "center", angle: 18 });
+    doc.setFontSize(9); doc.text(`Reason: ${pdfTxt(p.voidReason || "")}`, 306, 357, { align: "center" });
+  }
+  doc.save(`receipt-${p.billNo || p.id}${p.status === "void" ? "-cancelled" : ""}.pdf`);
 }
 
 async function qrPosterPdf(url) {
@@ -1158,12 +1199,12 @@ function attTable(rows, staffView) {
 // =====================================================================
 //  INBOX: messages, reminders and meetings (bell icon)
 // =====================================================================
-const MSG_KINDS = { message: "Message", parents_meeting: "Parents' meeting", trainers_meeting: "Trainers' meeting", reminder: "Reminder", fee: "Fee reminder", renewal: "Renewal", birthday: "Birthday" };
+const MSG_KINDS = { summary: "Daily summary", report: "Report", health: "Data health", absent: "We miss you", stale: "Application", message: "Message", parents_meeting: "Parents' meeting", trainers_meeting: "Trainers' meeting", reminder: "Reminder", fee: "Fee reminder", renewal: "Renewal", birthday: "Birthday" };
 const isMeeting = (m) => /_meeting$/.test(m.kind || "");
 async function myMessages() {
   const q = (...w) => F.getDocs(F.query(F.collection(db, "messages"), ...w)).then((x) => x.docs.map((d) => Object.assign({ id: d.id }, d.data()))).catch(() => []);
   let lists;
-  if (KIND === "admin") lists = [await q(F.where("audience", "in", ["staff", "everyone"]))];
+  if (KIND === "admin") lists = [await q(F.where("audience", "in", A.role === "admin" ? ["staff", "everyone", "admins"] : ["staff", "everyone"]))];
   else {
     const me = S.me || {};
     lists = await Promise.all([q(F.where("audience", "in", ["students", "everyone"])), q(F.where("audience", "==", "student"), F.where("uid", "==", user.uid)),
@@ -1505,8 +1546,16 @@ async function eraseStudent(st) {
   const refs = [F.doc(db, "students", st.id), F.doc(db, "roster", st.id), F.doc(db, "proofs", st.id)];
   const [pays, atts, certs] = await Promise.all([whereRefs("payments", "uid", st.id), whereRefs("attendance", "uid", st.id), F.getDocs(F.query(F.collection(db, "certificates"), F.where("uid", "==", st.id)))]);
   certs.docs.forEach((d) => { refs.push(d.ref, F.doc(db, "cert_public", d.id)); });
-  await deleteRefs(refs.concat(pays, atts));
-  logAct("Erased student data", st.studentId || "applicant", `${pays.length} payments, ${atts.length} check-ins, ${certs.size} certificates`);
+  const hist = (await F.getDocs(F.collection(db, "students", st.id, "history")).catch(() => ({ docs: [] }))).docs.map((d) => d.ref);
+  await deleteRefs(refs.concat(atts));
+  await deleteRefs(hist);   // the change history holds personal details too; it can only go once the student record is gone
+  // accounts must be kept for 8 years: payments stay, but without the person's name, screenshot or links to them
+  for (let i = 0; i < pays.length; i += 200) {
+    const b = F.writeBatch(db);
+    pays.slice(i, i + 200).forEach((r) => b.update(r, { name: "Erased on request", shot: F.deleteField ? F.deleteField() : "", uid: "erased", erasedAt: F.serverTimestamp() }));
+    await b.commit();
+  }
+  logAct("Erased student data", st.studentId || "applicant", `${atts.length} check-ins and ${certs.size} certificates deleted; ${pays.length} payment record(s) kept for accounts without the name`);
   A.students = null; A.payments = null;
 }
 function wireErase(p, list, after) {
@@ -1518,7 +1567,6 @@ function wireErase(p, list, after) {
 }
 const FRESH = [
   ["students", "Students, applications and age proofs", ["students", "roster", "proofs"]],
-  ["payments", "Payments and receipts", ["payments"]],
   ["attendance", "Attendance", ["attendance"]],
   ["certificates", "Certificates", ["certificates", "cert_public"]],
   ["notices", "Notices", ["notices"]],
@@ -1532,14 +1580,20 @@ async function startFresh(keys, counters, out) {
     for (const col of cols) {
       out.textContent = `Clearing ${label.toLowerCase()}…`;
       const docs = (await F.getDocs(F.collection(db, col))).docs;
-      let refs = docs.map((d) => d.ref);
+      let refs = docs.map((d) => d.ref), after = [];
+      if (col === "students") for (const d of docs) after = after.concat((await F.getDocs(F.collection(db, "students", d.id, "history")).catch(() => ({ docs: [] }))).docs.map((x) => x.ref));
       if (col === "magazine") for (const d of docs) { const n = d.data().parts || 0; for (let i = 0; i < n; i++) refs.push(F.doc(db, "magazine", d.id, "parts", String(i))); }
       if (col === "messages") for (const d of docs) refs = refs.concat((await F.getDocs(F.collection(db, "messages", d.id, "rsvp")).catch(() => ({ docs: [] }))).docs.map((x) => x.ref));
       await deleteRefs(refs, (n, t) => (out.textContent = `Clearing ${label.toLowerCase()}… ${n}/${t}`));
+      await deleteRefs(after);
       total += docs.length;
     }
   }
-  if (counters) await F.setDoc(F.doc(db, "meta", "counters"), {});
+  if (counters) {
+    // audit rule: receipts are kept, so bill numbers must never start again from 1
+    const lastBill = Math.max(0, ...(await F.getDocs(F.collection(db, "payments"))).docs.map((d) => +d.data().billNo || 0));
+    await F.setDoc(F.doc(db, "meta", "counters"), lastBill ? { bill: lastBill } : {});
+  }
   logAct("Start fresh", keys.join(", ") + (counters ? ", counters" : ""), `${total} records removed`);
   A.students = null; A.payments = null;
   return total;
@@ -1550,7 +1604,7 @@ function attentionPanel(st, pay) {
   const today = istDay(), month = today.slice(0, 7), soon = plusMonths(today, 1);
   const label = new Date(today + "T12:00:00Z").toLocaleDateString("en-IN", { month: "short", year: "numeric", timeZone: "UTC" });
   const act = st.filter((s) => s.status === "active");
-  const paidSub = new Set(pay.filter((x) => x.status !== "rejected" && payItems(x).Subscription > 0 && (String(x.purpose || "").includes(label) || (!/\(/.test(x.purpose || "") && istDay(toDate(x.createdAt) || new Date()).slice(0, 7) === month))).map((x) => x.uid));
+  const paidSub = new Set(pay.filter((x) => !["rejected", "void"].includes(x.status) && payItems(x).Subscription > 0 && (String(x.purpose || "").includes(label) || (!/\(/.test(x.purpose || "") && istDay(toDate(x.createdAt) || new Date()).slice(0, 7) === month))).map((x) => x.uid));
   const due = act.filter((s) => !paidSub.has(s.id));
   const ending = act.filter((s) => s.validTill && s.validTill >= today && s.validTill <= soon).sort((a, b) => a.validTill.localeCompare(b.validTill));
   const bday = act.filter((s) => s.dob && s.dob.slice(5) === today.slice(5));
@@ -1589,7 +1643,9 @@ async function tOverview(p) {
   S.fees = await getFees().catch(() => ({}));
   const ss = A.session;
   const sessBox = ss ? `<p class="session-chip"><span>${esc(ss.name)}</span> ${monthSpan(ss.start, ss.end)} · ${sessionOpen(ss) ? (today_ => today_ > ss.end ? `<b class="warn-t">ended ${fmtDate(ss.end)}: extend or close it in Settings</b>` : `${Math.max(0, Math.round((new Date(ss.end) - new Date(today_)) / 86400000))} days left`)(istDay()) : "closed"}</p>` : (A.role === "admin" ? `<p class="session-chip"><a href="#settings" data-go="settings">Open a session in Settings</a></p>` : "");
-  p.innerHTML = `${setup}${apLine}${sessBox}<div class="stat-grid">
+  const health = ap && ap.status && ap.status.health ? ap.status.health : [];
+  const healthBox = health.length ? `<details class="form-card wide health"${health.some((h) => h.level === "error") ? " open" : ""}><summary><b>Data health</b> <span class="badge ${health.some((h) => h.level === "error") ? "bad" : "warn"}">${health.length} to check</span> <small>found by Autopilot ${fmtDate(ap.status.lastRun)}</small></summary><ul class="plain-list">${health.slice(0, 30).map((h) => `<li class="h-${h.level}">${h.level === "error" ? "⛔" : "⚠️"} ${esc(h.text)}</li>`).join("")}</ul></details>` : "";
+  p.innerHTML = `${setup}${apLine}${healthBox}${sessBox}<div class="push-row">${pushButton()}</div><div class="stat-grid">
       <button type="button" class="stat" data-go="applications"><b>${apps}</b><span>Applications waiting</span></button>
       <button type="button" class="stat" data-go="payments"><b>${pend}</b><span>Payments to verify</span></button>
       <button type="button" class="stat" data-go="students"><b>${act}</b><span>Active students</span></button>
@@ -1603,6 +1659,7 @@ async function tOverview(p) {
   $$("[data-go]", p).forEach((b) => (b.onclick = () => showTab(b.dataset.go)));
   $$("[data-open]", p).forEach((b) => (b.onclick = () => openStudent(b.dataset.open)));
   $("#ovKiosk").onclick = openKiosk;
+  wirePushButtons();
   if (A.role === "admin") { p.insertAdjacentHTML("beforeend", attentionPanel(st, pay)); $$(".attn [data-open]", p).forEach((b) => (b.onclick = () => openStudent(b.dataset.open))); }
   wireErase(p, del, () => tOverview(p));
 }
@@ -1689,6 +1746,7 @@ async function verifyPayment(id) {
     if (pd.data().status === "verified" && pd.data().billNo) return pd.data().billNo;
     const n = ((c.exists() && c.data().bill) || 0) + 1;
     tx.set(cRef, { bill: n }, { merge: true });
+    addHistory(tx, "payments", id, pd.data(), { status: "verified", billNo: n }, "Payment verified, receipt issued");
     tx.update(pRef, { status: "verified", billNo: n, verifiedBy: user.email, verifierName: (A.staff && A.staff.name) || "", verifiedAt: F.serverTimestamp() });
     return n;
   });
@@ -1701,6 +1759,7 @@ async function approve(s, { program, batch, validTill }, verifyFee) {
     const cRef = F.doc(db, "meta", "counters"), c = await tx.get(cRef);
     let id = s.studentId;
     if (!id) { const n = ((c.exists() && c.data()["s" + year]) || 0) + 1; tx.set(cRef, { ["s" + year]: n }, { merge: true }); id = `DSF-${year}-${pad(n)}`; }
+    addHistory(tx, "students", s.id, s, { status: "active", studentId: id, program, batch, validTill }, s.status === "readmit" ? "Re-admission approved" : "Admission approved");
     tx.update(F.doc(db, "students", s.id), { status: "active", studentId: id, program, batch, validTill, session: (A.session && A.session.id) || "", approvedAt: F.serverTimestamp(), approvedBy: user.email, updatedAt: F.serverTimestamp() });
     tx.set(F.doc(db, "roster", s.id), { name: s.name, studentId: id, program, batch, status: "active" });
     return id;
@@ -1752,7 +1811,7 @@ async function tPayments(p) {
         <span class="pay-utr">${x.method === "upi" ? `UTR <code>${esc(x.utr || "—")}</code> <button type="button" class="btn-link" data-copy="${esc(x.utr || "")}">Copy</button>` : "Cash at the pool"}
         ${off ? `<span class="badge warn">${esc(off[0])} should be ${money(off[1])}</span>` : ""}${x.billNo ? `<span class="badge info">Bill No. ${esc(x.billNo)}</span>` : ""}${x.utr && utrCount[x.utr] > 1 ? `<span class="badge bad">UTR used ${utrCount[x.utr]}×</span>` : ""}<span class="match-flag badge ok" hidden>Found in statement</span></span></span>
       ${safePhoto(x.shot) ? `<button type="button" class="shot-thumb" data-shot="${esc(x.id)}" aria-label="View payment screenshot"><img src="${safePhoto(x.shot)}" alt=""></button>` : ""}
-      <span class="row-actions"><b>${money(x.amount)}</b> ${pending ? `<button type="button" class="btn btn-solid btn-sm" data-ok>Verify</button><button type="button" class="btn btn-outline btn-sm" data-no>Reject</button>` : badge(x.status) + (x.status === "verified" ? ` <button type="button" class="btn btn-outline btn-sm" data-rc="${esc(x.id)}">Receipt</button>` : "")}</span></div>`;
+      <span class="row-actions"><b>${money(x.amount)}</b> ${pending ? `<button type="button" class="btn btn-solid btn-sm" data-ok>Verify</button><button type="button" class="btn btn-outline btn-sm" data-no>Reject</button>` : badge(x.status) + (["verified", "void"].includes(x.status) ? ` <button type="button" class="btn btn-outline btn-sm" data-rc="${esc(x.id)}">Receipt</button>` : "") + (x.status === "verified" ? ` <button type="button" class="btn-link danger-t" data-void="${esc(x.id)}">Cancel…</button>` : "") + ` <button type="button" class="btn-link" data-ph="${esc(x.id)}">History</button>`}</span></div>`;
   };
   p.innerHTML = `<section class="form-card wide"><div class="sec-head"><h3>Awaiting check (${pend.length})</h3><span class="toolbar"><input type="search" id="payQ" placeholder="Search name or UTR" aria-label="Search payments"></span></div>
       ${pend.length ? `<details class="bank-match" open><summary>Match with your bank statement</summary>
@@ -1762,7 +1821,23 @@ async function tPayments(p) {
       <div id="pendList">${pend.map((x) => row(x, true)).join("") || `<p class="empty">Nothing to verify.</p>`}</div>
       ${pend.length ? `<div class="cta-row"><button type="button" class="btn btn-outline btn-sm" id="selAll">Select all</button><button type="button" class="btn btn-solid btn-sm" id="verifySel" disabled>Verify selected</button></div>` : ""}</section>
     <section class="form-card wide"><div class="sec-head"><h3>History</h3><button type="button" class="btn btn-outline btn-sm" id="payCsv">Export CSV</button></div>${done.map((x) => row(x, false)).join("") || `<p class="empty">No payments yet.</p>`}</section>`;
-  const setStatus = (ids, ok) => (ok ? verifyMany(ids) : (ids.forEach((id) => logAct("Rejected payment", id)), Promise.all(ids.map((id) => F.updateDoc(F.doc(db, "payments", id), { status: "rejected", verifiedBy: user.email, verifiedAt: F.serverTimestamp() })))));
+  const setStatus = (ids, ok) => (ok ? verifyMany(ids) : (ids.forEach((id) => logAct("Rejected payment", id)), Promise.all(ids.map((id) => { const b = F.writeBatch(db); addHistory(b, "payments", id, pay.find((y) => y.id === id), { status: "rejected" }, "Payment rejected"); b.update(F.doc(db, "payments", id), { status: "rejected", verifiedBy: user.email, verifiedAt: F.serverTimestamp() }); return b.commit(); }))));
+  $$("[data-ph]", p).forEach((b) => (b.onclick = () => { const x = pay.find((y) => y.id === b.dataset.ph); showHistory("payments", x.id, `${x.name} · ${money(x.amount)}${x.billNo ? " · Bill No. " + x.billNo : ""}`); }));
+  $$("[data-void]", p).forEach((b) => (b.onclick = () => {
+    const x = pay.find((y) => y.id === b.dataset.void);
+    const dlg = modal(`<h3>Cancel receipt</h3><p class="form-note">${esc(x.name)} · ${money(x.amount)} · Bill No. ${esc(x.billNo || "—")}</p>
+      <p class="callout warn">Audit rule: a receipt is never deleted. It stays in the books marked <b>CANCELLED</b>, with your reason, and its bill number is not reused.</p>
+      <form id="voidForm" novalidate><div class="field"><label for="v_reason">Reason *</label><input id="v_reason" maxlength="200" placeholder="e.g. Entered twice by mistake / refund given"></div>
+      <div class="cta-row"><button class="btn btn-outline danger" type="submit">Cancel this receipt</button></div></form>`);
+    $("#voidForm", dlg).addEventListener("submit", async (ev) => {
+      ev.preventDefault(); const f = ev.target, reason = $("#v_reason", dlg).value.trim();
+      if (reason.length < 5) return formError(f, "Write the reason (at least a few words).");
+      try {
+        await busy(f.querySelector("[type=submit]"), "Saving…", () => { const bt = F.writeBatch(db); addHistory(bt, "payments", x.id, x, { status: "void", voidReason: reason }, "Receipt cancelled: " + reason); bt.update(F.doc(db, "payments", x.id), { status: "void", voidReason: reason, voidBy: user.email, voidAt: F.serverTimestamp() }); return bt.commit(); });
+        logAct("Cancelled receipt", `Bill No. ${x.billNo || "—"} · ${x.name}`, reason); toast("Receipt cancelled."); dlg.close(); tPayments(p);
+      } catch (e) { formError(f, errText(e)); }
+    });
+  }));
   $$("[data-rc]", p).forEach((b) => (b.onclick = () => busy(b, "…", async () => { const x = pay.find((y) => y.id === b.dataset.rc); const st = (await students()).find((y) => y.id === x.uid); await receiptPdf(x, st); }).catch((e) => toast(errText(e), "error"))));
   $$("[data-ok],[data-no]", p).forEach((b) => (b.onclick = async () => {
     const id = b.closest("[data-id]").dataset.id, ok = b.hasAttribute("data-ok");
@@ -1849,7 +1924,7 @@ async function openStudent(id) {
     <dl class="info-grid"><dt>Born</dt><dd>${fmtDate(s.dob)} (age ${ageOn(s.dob)})</dd><dt>Phone</dt><dd><a href="tel:${esc(s.phone)}">${esc(s.phone)}</a></dd><dt>Emergency</dt><dd>${esc(s.emergency)}</dd><dt>Guardian</dt><dd>${esc(s.guardian || "—")}</dd>
       <dt>Blood</dt><dd>${esc(s.blood || "—")}</dd><dt>Address</dt><dd>${esc(s.address || "—")}</dd><dt>Attendance</dt><dd>${att.length} days total</dd>
       <dt>Payments</dt><dd>${pay.length ? pay.map((x) => `${esc(x.purpose)}: ${money(x.amount)} ${badge(x.status)}${x.billNo ? ` · Bill ${esc(x.billNo)}` : ""}`).join("<br>") : "None"}</dd><dt>Age proof</dt><dd>${s.proofType ? `${esc(s.proofType)} <button type="button" class="btn-link" id="msProof">View</button>` : "—"}</dd><dt>Certificates</dt><dd>${certs.length ? certs.map((c) => `${esc(c.title)} (${esc(c.id)})`).join("<br>") : "None"}</dd><dt>Email</dt><dd>${esc(s.email || "—")}</dd></dl>
-    <div class="cta-row"><button type="button" class="btn btn-outline btn-sm" id="msForm">Admission form (PDF)</button>${s.status === "inactive" && s.studentId && sessionOpen(A.session) ? `<button type="button" class="btn btn-coral btn-sm" id="msRenew">Renew for ${esc(A.session.name)}</button>` : ""}${s.phone ? `<a class="btn btn-outline btn-sm" target="_blank" rel="noopener" href="${waLink(s.phone, `Hello ${s.name}, `)}">WhatsApp</a>` : ""}</div>
+    <div class="cta-row"><button type="button" class="btn btn-outline btn-sm" id="msForm">Admission form (PDF)</button><button type="button" class="btn btn-outline btn-sm" id="msHist">Change history</button>${s.status === "inactive" && s.studentId && sessionOpen(A.session) ? `<button type="button" class="btn btn-coral btn-sm" id="msRenew">Renew for ${esc(A.session.name)}</button>` : ""}${s.phone ? `<a class="btn btn-outline btn-sm" target="_blank" rel="noopener" href="${waLink(s.phone, `Hello ${s.name}, `)}">WhatsApp</a>` : ""}</div>
     ${att.length ? `<h4 class="mini-h">Recent attendance</h4>${attTable(att.slice().sort((a, b) => b.day.localeCompare(a.day)).slice(0, 10), true)}` : ""}
     <form id="editStu" class="form-grid" novalidate>
       <h4 class="full mini-h">Edit details</h4>
@@ -1869,6 +1944,7 @@ async function openStudent(id) {
       <div class="cta-row full"><button class="btn btn-solid btn-sm" type="submit">Save changes</button>${s.studentId ? `<button class="btn btn-outline btn-sm" type="button" id="stuCard">Download ID card</button><button class="btn btn-outline btn-sm" type="button" id="stuCert">Issue certificate</button>` : ""}</div></form>`);
   $("#msForm", dlg).onclick = (ev) => busy(ev.currentTarget, "Preparing…", () => admissionFormPdf(s, admissionBill(pay))).catch((e) => toast(errText(e), "error"));
   if ($("#msProof", dlg)) $("#msProof", dlg).onclick = () => viewProof(s);
+  $("#msHist", dlg).onclick = () => showHistory("students", s.id, `${s.name} (${s.studentId || "applicant"})`);
   if ($("#msRenew", dlg)) $("#msRenew", dlg).onclick = (ev) => busy(ev.currentTarget, "Renewing…", () => renewStudents([s])).then(() => { toast("Renewed."); dlg.close(); showTab(A.tab); }).catch((e) => toast(errText(e), "error"));
   const f = $("#editStu", dlg); let photo = safePhoto(s.photo);
   $("#e_photo", dlg).onchange = async (e) => { try { photo = await compressPhoto(e.target.files[0]); $("#e_prev", dlg).src = photo; $("#e_prev", dlg).hidden = false; } catch (err) { e.target.value = ""; formError(f, err.message); } };
@@ -1883,6 +1959,7 @@ async function openStudent(id) {
     try {
       await busy(f.querySelector("[type=submit]"), "Saving…", async () => {
         const bt = F.writeBatch(db);
+        addHistory(bt, "students", id, s, d, "Edited by office");
         bt.update(F.doc(db, "students", id), Object.assign({ updatedAt: F.serverTimestamp() }, d));
         if (s.studentId) bt.set(F.doc(db, "roster", id), { name: d.name, studentId: s.studentId, program: d.program, batch: d.batch, status: d.status });
         await bt.commit();
@@ -2320,9 +2397,94 @@ async function tNotices(p) {
 // ---------- settings
 
 
+
+// ---------- Settings: status board, search, show / hide sections
+async function settingsBoard(box, fees) {
+  const [ap, ss] = await Promise.all([getAutopilot().catch(() => ({})), getSession(A.portal)]);
+  A.apStatus = ap.status || null;
+  const health = (ap.status && ap.status.health) || [], errs = health.filter((h) => h.level === "error").length;
+  const days = ss && sessionOpen(ss) ? Math.round((new Date(ss.end) - new Date(istDay())) / 86400000) : null;
+  const tile = (id, icon, label, value, tone) => `<a class="set-tile tone-${tone}" href="#set-${id}" data-jump><span class="st-ico" aria-hidden="true">${icon}</span><span class="st-l">${label}</span><b>${value}</b></a>`;
+  box.innerHTML = [
+    tile("autopilot", "🤖", "Autopilot", ap.status ? (ap.status.ok === false ? "Problem" : "Working") : "Not connected", ap.status ? (ap.status.ok === false ? "bad" : "ok") : "warn"),
+    tile("autopilot", "🩺", "Data health", ap.status ? (health.length ? `${health.length} to check` : "All good") : "—", errs ? "bad" : health.length ? "warn" : "ok"),
+    tile("session", "📅", "Session", ss ? (sessionOpen(ss) ? `${esc(ss.name)} · ${days} days left` : `${esc(ss.name)} closed`) : "None open", ss && sessionOpen(ss) ? (days < 0 ? "warn" : "ok") : "warn"),
+    tile("admissions", "📝", "Admissions", A.portal.admissionsOpen ? "Open" : "Closed", A.portal.admissionsOpen ? "ok" : "muted"),
+    tile("attendance", "📍", "QR check-in", A.portal.checkinOpen ? "On" : "Off", A.portal.checkinOpen ? "ok" : "muted"),
+    tile("payments", "💳", "Fees", fees && fees.admission ? `₹${fees.admission} / ₹${fees.monthly || "—"}` : "Not set", fees && fees.admission ? "ok" : "warn"),
+    tile("notifications", "🔔", "Phone alerts", CFG.vapidKey ? "Ready" : "Not set up", CFG.vapidKey ? "ok" : "warn"),
+  ].join("");
+  $$("[data-jump]", box).forEach((a) => (a.onclick = (e) => { e.preventDefault(); const t = $(a.getAttribute("href")); if (t) { t.classList.remove("collapsed"); t.scrollIntoView({ behavior: "smooth", block: "start" }); } }));
+}
+function wireSettingsUX(p) {
+  let closed = {};
+  try { closed = JSON.parse(localStorage.getItem("dsf_set_closed") || "{}"); } catch (e) { /* ignore */ }
+  if (!("set-activity-log" in closed)) closed["set-activity-log"] = false;
+  if (!("set-start-fresh" in closed)) closed["set-start-fresh"] = true;
+  const save = () => { try { localStorage.setItem("dsf_set_closed", JSON.stringify(closed)); } catch (e) { /* ignore */ } };
+  const setup = (sec) => {
+    if (sec.dataset.ux) return;
+    const head = Array.from(sec.children).find((c) => c.matches("h3, .sec-head")); if (!head) return;
+    sec.dataset.ux = "1"; sec.classList.add("set-sec"); head.classList.add("set-head");
+    const b = document.createElement("button"); b.type = "button"; b.className = "sec-toggle";
+    const sync = () => { const c = sec.classList.contains("collapsed"); b.textContent = c ? "Show" : "Hide"; b.setAttribute("aria-expanded", String(!c)); };
+    b.onclick = () => { sec.classList.toggle("collapsed"); closed[sec.id] = sec.classList.contains("collapsed"); save(); sync(); };
+    head.appendChild(b);
+    if (closed[sec.id]) sec.classList.add("collapsed");
+    sync();
+  };
+  const all = () => $$("section[id^=set-], form[id^=set-]", p);
+  all().forEach(setup);
+  // sections that render later (Autopilot, Session, Website, Notifications)
+  new MutationObserver(() => all().forEach(setup)).observe(p, { childList: true, subtree: true });
+  $("#setQ").oninput = () => {
+    const q = $("#setQ").value.trim().toLowerCase();
+    all().forEach((sec) => { const hit = !q || sec.textContent.toLowerCase().includes(q); sec.hidden = !hit; if (q && hit) sec.classList.remove("collapsed"); });
+  };
+}
+
+// ---------- phone notifications (web push through Firebase Cloud Messaging)
+const pushSupported = () => !!(CFG.vapidKey && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window && window.isSecureContext);
+async function sha256hex(t) { const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t)); return Array.from(new Uint8Array(h), (b) => b.toString(16).padStart(2, "0")).join(""); }
+async function enablePush() {
+  if (!pushSupported()) throw new Error("This phone or browser can't receive notifications. On iPhone, first add the site to the Home Screen (Share → Add to Home Screen) and open it from there.");
+  const perm = await Notification.requestPermission();
+  if (perm !== "granted") throw new Error("Notifications are blocked. Allow them for this site in your browser settings.");
+  const M = await import(`https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js`);
+  if (!(await M.isSupported())) throw new Error("This browser doesn't support notifications.");
+  const reg = await navigator.serviceWorker.ready;
+  const token = await M.getToken(M.getMessaging(), { vapidKey: CFG.vapidKey, serviceWorkerRegistration: reg });
+  if (!token) throw new Error("Couldn't turn on notifications. Try again.");
+  await F.setDoc(F.doc(db, "pushTokens", await sha256hex(token)), { token, uid: user.uid, email: (user.email || "").toLowerCase(), at: F.serverTimestamp(), ua: navigator.userAgent.slice(0, 120) });
+  try { localStorage.setItem("dsf_push_" + user.uid, "1"); } catch (e) { /* ignore */ }
+}
+function pushButton() {
+  if (!pushSupported()) return "";
+  let on = false; try { on = localStorage.getItem("dsf_push_" + user.uid) === "1" && Notification.permission === "granted"; } catch (e) { /* ignore */ }
+  return on ? `<p class="push-on">🔔 Notifications are on for this phone</p>` : `<button type="button" class="btn btn-solid btn-sm" data-push>🔔 Get notifications on this phone</button>`;
+}
+function wirePushButtons() {
+  $$("[data-push]").forEach((b) => (b.onclick = () => busy(b, "Turning on…", enablePush).then(() => { b.outerHTML = `<p class="push-on">🔔 Notifications are on for this phone</p>`; toast("Notifications turned on."); logAct && KIND === "admin" && logAct("Turned on phone notifications"); }).catch((e) => toast(e.message || errText(e), "error"))));
+}
+async function pushSection(box) {
+  if (!box) return;
+  let devices = "—";
+  try { devices = (await F.getDocs(F.collection(db, "pushTokens"))).size; } catch (e) { /* ignore */ }
+  box.innerHTML = `<h3>Phone notifications</h3>
+    <p class="form-note">Messages, meeting calls and Autopilot reminders can pop up on students', parents' and staff phones, even when the website is closed. New messages go out within about 15 minutes.</p>
+    <p>${CFG.vapidKey ? `<span class="badge ok">Ready</span> ${devices} device${devices === 1 ? "" : "s"} signed up` : `<span class="badge warn">Not set up yet</span>`}</p>
+    ${CFG.vapidKey ? pushButton() : `<details class="ap-setup" open><summary><b>Set up (one time, 2 minutes)</b></summary><ol class="steps">
+      <li>Firebase console → ⚙ Project settings → <b>Cloud Messaging</b> → <i>Web Push certificates</i> → <b>Generate key pair</b>.</li>
+      <li>Copy the key and add it to <code>config.js</code> as <code>vapidKey: "…"</code>, then upload <code>config.js</code> again.</li>
+      <li>Autopilot must be connected (it sends the notifications).</li>
+      <li>Ask students to tap <b>Get notifications on this phone</b> in their portal. On iPhone they first add the site to the Home Screen.</li></ol></details>`}`;
+  wirePushButtons();
+}
+
 // ---------- Settings → Autopilot (daily automatic maintenance, runs free on GitHub)
 const AP_DEFAULTS = { enabled: true, expireMembers: true, closeSession: true, graceDays: 7, feeReminders: true, feeDay: 5, renewalReminders: true,
-  meetingReminders: true, birthdayWishes: true, cleanHolidays: true, deleteProofs: true, proofDays: 30, cleanMessages: true, email: true, dailySummary: true };
+  meetingReminders: true, birthdayWishes: true, cleanHolidays: true, deleteProofs: true, proofDays: 30, cleanMessages: true, email: true, dailySummary: true,
+  dataHealth: true, autoFix: true, sealLog: true, absenceAlerts: true, absenceDays: 10, staleApplications: true, weeklyReport: true, monthlyReport: true, push: true };
 async function getAutopilot() {
   const [cfg, st] = await Promise.all([F.getDoc(F.doc(db, "settings", "autopilot")).catch(() => null), F.getDoc(F.doc(db, "autopilot", "status")).catch(() => null)]);
   return { cfg: Object.assign({}, AP_DEFAULTS, cfg && cfg.exists() ? cfg.data() : {}), status: st && st.exists() ? st.data() : null };
@@ -2349,6 +2511,14 @@ async function autopilotSection(box) {
         ${sw("cleanHolidays", "Tidy the holiday list", "Past holidays are removed from the website.")}
         ${sw("deleteProofs", "Delete age proofs after admission", "Privacy: removes Aadhaar / birth certificate copies of approved students.", `<span class="inline-num">after <input type="number" id="ap_proofdays" min="1" max="365" value="${esc(cfg.proofDays)}"> days</span>`)}
         ${sw("cleanMessages", "Clear old notifications", "Messages older than 4 months are removed.")}
+        ${sw("dataHealth", "Check all records every day", "Student IDs, trainers' list, bill numbers, fee heads, certificates and attendance are checked; problems appear in Overview → Data health.")}
+        ${sw("autoFix", "Repair safe problems by itself", "Re-syncs the trainers' list, fills a missing “valid till” from the session, deletes age proofs that belong to no one. Every repair is written in the Activity log.")}
+        ${sw("sealLog", "Seal the activity log daily", "Audit: each day's log gets a fingerprint (SHA-256). If anyone alters an old entry, Autopilot raises an alarm.")}
+        ${sw("absenceAlerts", "Check on absent students", "A friendly “we miss you” note (at most once a week) to active swimmers with no check-in.", `<span class="inline-num">after <input type="number" id="ap_absent" min="3" max="60" value="${esc(cfg.absenceDays)}"> days</span>`)}
+        ${sw("staleApplications", "Follow up unfinished admissions", "Applicants who haven't paid the admission fee after a week get one reminder; after 60 days admins are told.")}
+        ${sw("weeklyReport", "Weekly report (Mondays)", "Check-ins, new students and fees received last week, for admins.")}
+        ${sw("monthlyReport", "Monthly accounts (1st of the month)", "Receipts, bill-number range, fee-head totals and cancelled receipts — ready for the auditor.")}
+        ${sw("push", "Phone notifications", "Every reminder, notice and meeting also pops up on phones that turned on notifications (checked every 15 minutes).")}
         ${sw("dailySummary", "Daily summary for admins", "New applications, payments to check and yesterday's attendance, in the Activity log and by email.")}
         ${sw("email", "Also send emails", "Needs the email step in the setup guide. Students get reminders at their Google email.")}
       </div>
@@ -2363,7 +2533,8 @@ async function autopilotSection(box) {
   $("#apForm").addEventListener("submit", async (ev) => {
     ev.preventDefault(); const f = ev.target; formError(f, "");
     const d = {}; $$("[data-ap]", f).forEach((c) => (d[c.dataset.ap] = c.checked));
-    d.graceDays = Math.round(+$("#ap_grace").value); d.feeDay = Math.round(+$("#ap_feeday").value); d.proofDays = Math.round(+$("#ap_proofdays").value);
+    d.graceDays = Math.round(+$("#ap_grace").value); d.feeDay = Math.round(+$("#ap_feeday").value); d.proofDays = Math.round(+$("#ap_proofdays").value); d.absenceDays = Math.round(+$("#ap_absent").value);
+    if (!(d.absenceDays >= 3 && d.absenceDays <= 60)) return formError(f, "Absence days must be 3 to 60.");
     if (!(d.graceDays >= 0 && d.graceDays <= 60)) return formError(f, "Grace days must be 0 to 60.");
     if (!(d.feeDay >= 1 && d.feeDay <= 28)) return formError(f, "Reminder day must be 1 to 28.");
     if (!(d.proofDays >= 1 && d.proofDays <= 365)) return formError(f, "Days must be 1 to 365.");
@@ -2611,8 +2782,11 @@ async function tSettings(p) {
   const [fees, cnt, pt] = await Promise.all([getFees(), F.getDoc(F.doc(db, "meta", "counters")).then((d) => (d.exists() ? d.data() : {})).catch(() => ({})), getPortal()]);
   A.portal = pt;
   const chk = (id, on, label, hint) => `<label class="switch"><input type="checkbox" id="${id}" ${on ? "checked" : ""}><span class="sw" aria-hidden="true"></span><span><b>${label}</b>${hint ? `<small>${hint}</small>` : ""}</span></label>`;
-  p.innerHTML = `<div class="settings-nav" role="navigation" aria-label="Settings sections">${["Autopilot", "Session", "Admissions", "Payments", "Attendance", "Website", "Security", "Backup", "Activity log", "Start fresh"].map((t) => `<a href="#set-${t.toLowerCase().replace(/\s+/g, "-")}" data-jump>${t}</a>`).join("")}</div>
+  p.innerHTML = `<div class="set-board" id="setBoard"></div>
+    <div class="set-search"><input type="search" id="setQ" placeholder="Search settings — e.g. UPI, holiday, reminder, QR" aria-label="Search settings"></div>
+    <div class="settings-nav" role="navigation" aria-label="Settings sections">${["Autopilot", "Notifications", "Session", "Admissions", "Payments", "Attendance", "Website", "Security", "Backup", "Activity log", "Start fresh", "About"].map((t) => `<a href="#set-${t.toLowerCase().replace(/\s+/g, "-")}" data-jump>${t}</a>`).join("")}</div>
     <section class="form-card wide" id="set-autopilot"><p class="form-note">Loading Autopilot…</p></section>
+    <section class="form-card wide" id="set-notifications"></section>
     <section class="form-card wide" id="set-session"><p class="form-note">Loading session…</p></section>
     <form class="form-card wide" id="set-admissions" novalidate><h3>Admissions</h3>
       ${chk("p_open", pt.admissionsOpen, "Accept new applications", "When off, new students see a “closed” message. Students who already applied are not affected.")}
@@ -2641,13 +2815,29 @@ async function tSettings(p) {
     <section class="form-card wide" id="set-website"><p class="form-note">Loading…</p></section>
     <section class="form-card wide" id="set-backup"><h3>Backup</h3><p class="form-note">Download a copy of all records (students, payments, attendance, certificates, notices, staff, settings, sessions) as one file. Age-proof documents and payment screenshots are left out for privacy. Keep the file somewhere safe — it contains personal data.</p>
       <div class="cta-row"><button type="button" class="btn btn-coral" id="bkGo">Download backup</button><label class="keep"><input type="checkbox" id="bkPhotos"> Include student photos (bigger file)</label></div><p class="form-note" id="bkOut" aria-live="polite"></p></section>
-    <section class="form-card wide" id="set-activity-log"><div class="sec-head"><h3>Activity log</h3><span class="toolbar"><button type="button" class="btn btn-outline btn-sm" id="logLoad">Show recent activity</button><button type="button" class="btn btn-outline btn-sm" id="logCsv" disabled>Export CSV</button></span></div><div id="logOut"><p class="form-note">Who did what and when: sign-ins, approvals, payments, staff changes, deletions.</p></div></section>
+    <section class="form-card wide" id="set-activity-log"><div class="sec-head"><h3>Activity log</h3><span id="logSeal"></span></div>
+      <p class="form-note">Every sign-in, approval, payment, receipt, settings change and deletion, with who and when. Nobody — not even an admin — can edit or delete an entry, and Autopilot seals each day's log so any tampering is detected.</p>
+      <div class="log-tools"><input type="search" id="logQ" placeholder="Search person, action or detail" aria-label="Search activity log">
+        <select id="logWho" aria-label="Person"><option value="">Everyone</option></select>
+        <select id="logKind" aria-label="Type"><option value="">All actions</option><option value="pay|receipt|bill">Payments &amp; receipts</option><option value="admission|student|erase|renew|proof">Students</option><option value="settings|session|website|autopilot|qr|check-in">Settings</option><option value="staff|signed in">Staff &amp; sign-ins</option><option value="message|notice|magazine">Messages &amp; notices</option><option value="start fresh|deleted|erased|cancel">Deletions &amp; cancellations</option></select>
+        <label class="inline-num">From <input type="date" id="logFrom"></label><label class="inline-num">To <input type="date" id="logTo"></label></div>
+      <div class="cta-row"><button type="button" class="btn btn-solid btn-sm" id="logLoad">Show activity log</button><button type="button" class="btn btn-outline btn-sm" id="logHide" hidden>Hide</button><button type="button" class="btn btn-outline btn-sm" id="logCsv" disabled>Export CSV</button></div>
+      <div id="logOut"></div><div class="cta-row"><button type="button" class="btn btn-outline btn-sm" id="logMore" hidden>Load more</button></div></section>
     <section class="form-card wide danger-zone" id="set-start-fresh"><h3>Start fresh</h3>
       <p class="form-note">Removes test or old records so you can start the real season. Staff accounts, settings, fees, the check-in QR and the Activity log are kept. <b>This can't be undone.</b> Download CSV exports first if you need them.</p>
       <div class="fresh-list">${FRESH.map(([k, l]) => `<label><input type="checkbox" data-fresh="${k}" checked> ${esc(l)}</label>`).join("")}<label><input type="checkbox" id="freshCnt" checked> Restart student ID and bill numbers</label></div>
       <div class="field"><label for="freshTxt">Type <b>START FRESH</b> to confirm</label><input id="freshTxt" autocomplete="off" spellcheck="false"></div>
-      <div class="cta-row"><button type="button" class="btn btn-outline danger" id="freshGo" disabled>Delete selected data</button></div><p class="form-note" id="freshOut" aria-live="polite"></p></section>`;
+      <div class="cta-row"><button type="button" class="btn btn-outline danger" id="freshGo" disabled>Delete selected data</button></div><p class="form-note" id="freshOut" aria-live="polite"></p>
+      <p class="form-note"><b>Not included, by law:</b> payments and receipts (books of account are kept for 8 years) and the Activity log. Cancel a wrong receipt from Payments instead.</p></section>
+    <section class="form-card wide" id="set-about"><h3>About this app</h3>
+      <p><b>Dreamer Swimming Foundation portal</b> · version ${APP_VERSION}</p>
+      <p class="form-note">Designed, developed and maintained by <a href="https://sriparnainfotech.com/" target="_blank" rel="noopener"><b>SRIPARNA INFOTECH</b></a>, Barasat.</p>
+      <h4 class="mini-h">What's new</h4><ul class="plain-list changelog">${CHANGELOG.map(([v, t]) => `<li><b>${v}</b> — ${esc(t)}</li>`).join("")}</ul>
+      <h4 class="mini-h">Record keeping</h4><ul class="plain-list"><li>Receipts are numbered without gaps and are cancelled, never deleted.</li><li>Every change to a student or payment keeps the old values (Change history).</li><li>The Activity log can't be edited or deleted and is sealed daily by Autopilot.</li><li>Payment records are kept 8 years; personal data is erased on request (names removed from kept accounts).</li></ul></section>`;
   autopilotSection($("#set-autopilot"));
+  pushSection($("#set-notifications"));
+  settingsBoard($("#setBoard"), fees);
+  wireSettingsUX(p);
   sessionSection($("#set-session"), p);
   websiteSection($("#set-website"));
   $("#bkGo").onclick = (ev) => busy(ev.currentTarget, "Preparing…", () => backup($("#bkPhotos").checked, $("#bkOut"))).catch((e) => toast(errText(e), "error"));
@@ -2670,6 +2860,8 @@ async function tSettings(p) {
     const upi = $("#p_upi").value.trim(), upiName = $("#p_upiname").value.trim(), bill = Math.round(+$("#s_bill").value);
     if (upi && !/^[a-zA-Z0-9._-]{2,256}@[a-zA-Z][a-zA-Z0-9]{1,63}$/.test(upi)) return formError(f, "That doesn't look like a UPI ID (for example name@okhdfcbank).");
     if (!(bill >= 1)) return formError(f, "Next bill number must be 1 or more.");
+    const usedBill = Math.max(0, ...(await payments().catch(() => [])).map((x) => +x.billNo || 0));
+    if (bill <= usedBill) return formError(f, `Bill No. ${usedBill} is already used. The next number must be ${usedBill + 1} or more — receipt numbers are never reused.`);
     try {
       await busy(f.querySelector("[type=submit]"), "Saving…", async () => {
         const b = F.writeBatch(db);
@@ -2688,13 +2880,42 @@ async function tSettings(p) {
     if (!(m >= 0 && m <= 240)) return formError(ev.target, "Enter 0 to 240 minutes.");
     savePortal(ev.target, { staffIdleMin: m, trainersPublish: $("#p_tpub").checked }, "Security").then(() => startIdleGuard(m));
   });
-  let log = [];
-  $("#logLoad").onclick = (ev) => busy(ev.currentTarget, "Loading…", async () => {
-    log = (await F.getDocs(F.query(F.collection(db, "audit"), F.orderBy("at", "desc"), F.limit(200)))).docs.map((d) => d.data());
-    $("#logOut").innerHTML = log.length ? `<div class="table-wrap"><table class="table log-table"><thead><tr><th>When</th><th>Who</th><th>What</th><th>Details</th></tr></thead><tbody>${log.map((x) => `<tr><td>${fmtDate(x.at)} ${fmtTime(x.at)}</td><td>${esc(x.by)}</td><td><b>${esc(x.action)}</b></td><td>${esc([x.target, x.detail].filter(Boolean).join(" · "))}</td></tr>`).join("")}</tbody></table></div>` : `<p class="empty">No activity yet.</p>`;
-    $("#logCsv").disabled = !log.length;
-  }).catch((e) => toast(errText(e), "error"));
-  $("#logCsv").onclick = () => csv("activity-log.csv", [["Date", "Time", "Who", "Action", "Target", "Details"]].concat(log.map((x) => [fmtDate(x.at), fmtTime(x.at), x.by, x.action, x.target, x.detail])));
+  let log = [], last = null, more = false;
+  const kindOk = (x) => { const k = $("#logKind").value; return !k || new RegExp(k, "i").test(`${x.action} ${x.target}`); };
+  const shown = () => { const q = $("#logQ").value.trim().toLowerCase(), who = $("#logWho").value; return log.filter((x) => (!who || x.by === who) && kindOk(x) && (!q || `${x.by} ${x.action} ${x.target} ${x.detail}`.toLowerCase().includes(q))); };
+  const drawLog = () => {
+    const rows = shown();
+    $("#logOut").innerHTML = rows.length ? `<p class="form-note">${rows.length} of ${log.length} loaded entries</p><div class="table-wrap"><table class="table log-table"><thead><tr><th>When</th><th>Who</th><th>What</th><th>Details</th></tr></thead><tbody>${rows.map((x) => `<tr class="${/delet|erase|cancel|fresh|reject/i.test(x.action) ? "log-warn" : ""}"><td>${fmtDate(x.at)} ${fmtTime(x.at)}</td><td>${esc(x.by)}</td><td><b>${esc(x.action)}</b></td><td>${esc([x.target, x.detail].filter(Boolean).join(" · "))}</td></tr>`).join("")}</tbody></table></div>` : `<p class="empty">No matching activity.</p>`;
+    $("#logCsv").disabled = !rows.length; $("#logMore").hidden = !more;
+    const people = [...new Set(log.map((x) => x.by))].sort(), sel = $("#logWho"), cur = sel.value;
+    sel.innerHTML = `<option value="">Everyone</option>` + people.map((x) => `<option${x === cur ? " selected" : ""}>${esc(x)}</option>`).join("");
+  };
+  const loadLog = async (reset) => {
+    if (reset) { log = []; last = null; }
+    const w = [F.orderBy("at", "desc")];
+    const from = $("#logFrom").value, to = $("#logTo").value;
+    if (to) w.push(F.where("at", "<", new Date(new Date(to + "T00:00:00+05:30").getTime() + 86400000)));
+    if (from) w.push(F.where("at", ">=", new Date(from + "T00:00:00+05:30")));
+    if (last) w.push(F.startAfter(last));
+    const snap = await F.getDocs(F.query(F.collection(db, "audit"), ...w, F.limit(150)));
+    log = log.concat(snap.docs.map((d) => d.data())); last = snap.docs[snap.docs.length - 1] || last; more = snap.size === 150;
+    drawLog();
+  };
+  const showLog = (on) => {
+    $("#logOut").hidden = !on; $("#logHide").hidden = !on; $("#logLoad").textContent = on ? "Refresh" : "Show activity log"; if (!on) $("#logMore").hidden = true;
+    try { localStorage.setItem("dsf_log_open", on ? "1" : "0"); } catch (e) { /* ignore */ }
+  };
+  $("#logLoad").onclick = (ev) => busy(ev.currentTarget, "Loading…", () => loadLog(true)).then(() => showLog(true)).catch((e) => toast(errText(e), "error"));
+  $("#logHide").onclick = () => showLog(false);
+  $("#logMore").onclick = (ev) => busy(ev.currentTarget, "Loading…", () => loadLog(false)).catch((e) => toast(errText(e), "error"));
+  ["#logQ", "#logWho", "#logKind"].forEach((k) => ($(k).oninput = $(k).onchange = () => log.length && drawLog()));
+  ["#logFrom", "#logTo"].forEach((k) => ($(k).onchange = () => !$("#logOut").hidden && log.length && loadLog(true).catch((e) => toast(errText(e), "error"))));
+  $("#logCsv").onclick = () => csv("activity-log.csv", [["Date", "Time", "Who", "Action", "Target", "Details"]].concat(shown().map((x) => [fmtDate(x.at), fmtTime(x.at), x.by, x.action, x.target, x.detail])));
+  try { if (localStorage.getItem("dsf_log_open") === "1") $("#logLoad").click(); } catch (e) { /* ignore */ }
+  F.getDocs(F.query(F.collection(db, "audit_seals"), F.orderBy("day", "desc"), F.limit(1))).then((x) => {
+    const d = x.docs[0] && x.docs[0].data(), st = A.apStatus || {}, broken = (st.health || []).some((h) => /activity log/i.test(h.text) && h.level === "error");
+    $("#logSeal").innerHTML = broken ? `<span class="badge bad">Tampering detected — see Data health</span>` : d ? `<span class="badge ok">Sealed up to ${fmtDate(d.day)}</span>` : `<span class="badge muted">Not sealed yet (needs Autopilot)</span>`;
+  }).catch(() => {});
   const fresh = () => { $("#freshGo").disabled = $("#freshTxt").value.trim().toUpperCase() !== "START FRESH" || !$$("[data-fresh]:checked", p).length; };
   $("#freshTxt").oninput = fresh; $$("[data-fresh]", p).forEach((c) => (c.onchange = fresh));
   $("#freshGo").onclick = async (ev) => {

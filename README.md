@@ -113,7 +113,13 @@ Autopilot runs every morning at about 6:30 AM on GitHub Actions. It's free for p
 - sends birthday wishes
 - removes past holidays from the website and clears notifications older than 4 months
 - deletes age-proof documents some days after admission (privacy)
-- writes a daily summary for admins (Overview, Activity log and, optionally, email)
+- writes a daily summary for admins (🔔, Overview, Activity log and, optionally, email)
+- **checks every record** (Student IDs, trainers' list, bill numbers, fee heads, certificates, attendance) and lists problems under **Overview → Data health**
+- **repairs safe problems by itself** (re-syncs the trainers' list, fills a missing "valid till" from the session, deletes age proofs that belong to no one); every repair is written in the Activity log
+- **seals the Activity log** every day with a SHA-256 fingerprint and raises an alarm if an old entry is ever altered
+- checks on students who haven't come for 10+ days and reminds applicants who haven't paid the admission fee
+- sends admins a **weekly report** (Mondays) and **monthly accounts** (1st of the month: receipts, bill-number range, fee-head totals, cancelled receipts)
+- sends **phone notifications** (see below)
 
 Reminders go to the student's 🔔 in the portal, and by email if you connect Gmail. The same reminder is never sent twice.
 
@@ -123,7 +129,26 @@ Reminders go to the student's 🔔 in the portal, and by email if you connect Gm
 3. GitHub → **Actions → Autopilot → Run workflow**. Within a minute the Staff portal shows **Autopilot: Working**.
 4. *Optional email:* create a Gmail **app password** (Google Account → Security → 2-Step Verification → App passwords). Add the secrets `SMTP_USER` (the Gmail address) and `SMTP_PASS` (the app password).
 
+### Phone notifications (one time, 2 minutes)
+
+Notices, reminders, meetings and reports can pop up on phones, like an app. Workflow `.github/workflows/notify.yml` delivers new messages every 15 minutes (it does nothing until Autopilot is connected).
+
+1. Firebase console → ⚙ **Project settings → Cloud Messaging → Web Push certificates → Generate key pair**. Copy the long key.
+2. In `config.js` add one line inside `window.DSF = { … }`: `vapidKey: "PASTE-THE-KEY",` and upload `config.js`.
+3. Students and staff tap **Turn on notifications** in the portal. On iPhone, they must first add the site to the Home Screen (Share → Add to Home Screen) and open it from there.
+
 GitHub pauses scheduled jobs in repositories with no activity for 60 days and emails you first. If the Overview says Autopilot "hasn't run", open Actions → Autopilot → **Enable workflow**.
+
+## Record keeping (audit)
+
+The portal keeps records the way an auditor expects:
+
+- **Receipts are never deleted.** A wrong receipt is *cancelled* with a reason; it stays in the books marked CANCELLED and its bill number is never reused. The database itself refuses deletion of payments, even by an admin.
+- **Bill numbers have no gaps** and can't be set back to a number already used. Start fresh keeps payments and continues the numbering.
+- **Every change has a history.** Editing a student, approving, verifying, rejecting or cancelling writes who changed what, when, from what to what (*Change history* buttons). History can't be edited or deleted.
+- **Activity log**: every staff action, searchable and filterable by person, type and date, exportable to CSV, sealed daily by Autopilot.
+- **8-year retention of accounts.** Erasing a student on request deletes their form, photo, age proof, attendance, certificates and history, but keeps their payments without the name or screenshot.
+- Monthly accounts summary and **Payments → Export CSV** give the auditor everything in one place.
 
 ## Messages, meetings and re-admission
 
@@ -132,7 +157,7 @@ GitHub pauses scheduled jobs in repositories with no activity for 60 days and em
 
 ## Automatic tests
 
-Every change to the database rules, Autopilot or tests runs `.github/workflows/tests.yml`. It starts the official Firebase emulator, checks about 90 security rules (who can read and change what) and runs Autopilot on sample data. Results are saved to the `ci-results` branch.
+Every change to the database rules, Autopilot or tests runs `.github/workflows/tests.yml`. It starts the official Firebase emulator, checks over 110 security rules (who can read and change what) and runs Autopilot on sample data. Results are saved to the `ci-results` branch.
 
 ## Sessions and easy maintenance
 
@@ -151,7 +176,7 @@ Every change to the database rules, Autopilot or tests runs `.github/workflows/t
 - **Attendance**: switch QR check-in off on holidays; optionally allow it only during batch hours.
 - **Security**: automatic staff sign-out after inactivity, and whether trainers may post notices and magazine items.
 - **Activity log**: who did what and when. Entries can't be edited or deleted, even by admins.
-- **Start fresh**: deletes test data (students, payments, attendance, certificates, notices, magazine) after you type START FRESH. Staff, settings, the QR and the log are kept.
+- **Start fresh**: deletes test data (students, attendance, certificates, notices, magazine, messages) after you type START FRESH. Staff, settings, the QR, the log and all payments and receipts (books of account) are kept; bill numbers continue.
 
 The database rules enforce these switches, so they can't be bypassed from a browser. **Re-publish `firestore.rules` after every update.**
 
