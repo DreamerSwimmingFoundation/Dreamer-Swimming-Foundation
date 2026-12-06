@@ -16,6 +16,8 @@ window.DSF = {
     projectId: "bdsf-website-database"                          // Firebase console > Project settings > Project ID
   },
 
+  vapidKey: "BJEEmTc0nJ5MaoxPZU3GIAXm2GTV_4ocG9zRmF-i5XQPxVlqqy-873B8u7qKwfMjeyPllA-fGx_gUh-75e7spLQ",
+
   // ---- Student & staff portal ----
   // Keep false until firestore.rules is published in Firebase (README.md, "One-time Firebase setup").
   // While false, the portal pages show "opening soon" and collect no personal data.
