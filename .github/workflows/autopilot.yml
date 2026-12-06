@@ -1,9 +1,12 @@
 name: Autopilot
 # Daily automatic maintenance (see autopilot/run.mjs). Free for public repositories.
+# GitHub often delays scheduled runs at busy times (the top of the hour), so it is scheduled
+# twice at quiet minutes; the second run does nothing if the first one already worked today.
 on:
   schedule:
-    - cron: "0 1 * * *"     # every day at 6:30 AM India time
-  workflow_dispatch:         # "Run workflow" button in the Actions tab
+    - cron: "41 0 * * *"    # about 6:11 AM India time
+    - cron: "23 3 * * *"    # about 8:53 AM India time (back-up run)
+  workflow_dispatch:         # "Run workflow" button in the Actions tab (always runs)
 permissions:
   contents: read
 concurrency: autopilot
@@ -21,4 +24,7 @@ jobs:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           SMTP_USER: ${{ secrets.SMTP_USER }}
           SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
           SITE_URL: ${{ vars.SITE_URL }}
+          AUTOPILOT_FORCE: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}

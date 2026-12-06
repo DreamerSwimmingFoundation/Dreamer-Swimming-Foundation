@@ -22,7 +22,8 @@ const NOTIFY_ONLY = process.argv.includes("--notify");
 
 const DEFAULTS = { enabled: true, expireMembers: true, closeSession: true, graceDays: 7, feeReminders: true, feeDay: 5, renewalReminders: true,
   meetingReminders: true, birthdayWishes: true, cleanHolidays: true, deleteProofs: true, proofDays: 30, cleanMessages: true, email: true, dailySummary: true,
-  dataHealth: true, autoFix: true, sealLog: true, absenceAlerts: true, absenceDays: 10, staleApplications: true, weeklyReport: true, monthlyReport: true, push: true };
+  dataHealth: true, autoFix: true, sealLog: true, absenceAlerts: true, absenceDays: 10, staleApplications: true, weeklyReport: true, monthlyReport: true, push: true,
+  ai: true, aiLanguage: "both", trendAlerts: true };
 const BATCHES = ["Morning 6:00 AM", "Morning 6:40 AM", "Morning 7:20 AM", "Evening 4:00 PM", "Evening 4:40 PM", "Evening 5:20 PM", "Night 8:00 PM"];
 const SITE = process.env.SITE_URL || "https://raja2025-tech.github.io/Dreamer-Swimming-Foundation/";   // set the SITE_URL repository variable after moving to the custom domain
 
@@ -44,7 +45,7 @@ const today = istDay(now);
 const addDays = (iso, n) => { const d = new Date(iso + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const tomorrow = addDays(today, 1), yesterday = addDays(today, -1);
 const monthLabel = new Date(today + "T12:00:00Z").toLocaleDateString("en-IN", { month: "short", year: "numeric", timeZone: "UTC" });
-const nice = (iso) => new Date(iso + "T12:00:00Z").toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+const nice = (iso) => String(iso || "").slice(0, 10).split("-").reverse().join("/");   // DD/MM/YYYY, like the rest of the site
 const toDate = (v) => (v && typeof v.toDate === "function" ? v.toDate() : v ? new Date(v) : null);
 const fmt12 = (t) => { const [h, m] = String(t || "").split(":").map(Number); return isNaN(h) ? (t || "") : `${((h + 11) % 12) + 1}:${String(m || 0).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`; };
 
@@ -133,6 +134,11 @@ if (!cfg.enabled) {
   console.log("Autopilot is switched off in Settings."); process.exit(0);
 }
 
+// GitHub sometimes delays or skips scheduled runs, so the workflow is scheduled twice a day;
+// the second run only does something if the first one didn't happen.
+const prev = (await db.doc("autopilot/status").get()).data() || {};
+if (prev.today === today && prev.ok !== false && !process.env.AUTOPILOT_FORCE) { console.log(`Autopilot already ran today (${nice(today)}).`); process.exit(0); }
+
 let students = await all("students");
 const active = students.filter((s) => s.status === "active");
 const staff = await all("staff");
@@ -165,7 +171,7 @@ await job("Close session", cfg.closeSession, async () => {
 });
 
 // 3. monthly subscription reminders (once a month per student)
-await job("Fee reminders", cfg.feeReminders, async () => {
+await job("Fee reminders", cfg.feeReminders && portal.monthlySub === true, async () => {
   if (+today.slice(8, 10) < (+cfg.feeDay || 5)) return;
   const month = today.slice(0, 7);
   const pays = await all("payments");
@@ -375,7 +381,68 @@ await job("Monthly accounts", cfg.monthlyReport && today.slice(8, 10) === "01", 
   }
 });
 
-// 15. daily summary for admins
+
+// 15. trends: compare with the week / month before and warn about sharp drops
+const trends = [];
+await job("Trend alerts", cfg.trendAlerts, async () => {
+  const att = (await db.collection("attendance").where("day", ">=", addDays(today, -14)).where("day", "<=", yesterday).get()).docs.map((d) => d.data().day);
+  const thisWk = att.filter((d) => d > addDays(today, -8)).length, lastWk = att.length - thisWk;
+  if (lastWk >= 10) {
+    const ch = Math.round(((thisWk - lastWk) / lastWk) * 100);
+    trends.push(`Check-ins last 7 days: ${thisWk} (${ch >= 0 ? "+" : ""}${ch}% vs the week before)`);
+    if (ch <= -30) warn(`Attendance dropped ${-ch}% this week (${thisWk} check-ins vs ${lastWk}). Check batches, weather or holidays.`);
+  }
+  pays = pays || await all("payments");
+  const mo = today.slice(0, 7), prevMo = addDays(mo + "-01", -1).slice(0, 7), dayN = +today.slice(8, 10);
+  const sumIn = (m, uptoDay) => pays.filter((p) => p.status === "verified" && toDate(p.verifiedAt) && istDay(toDate(p.verifiedAt)).slice(0, 7) === m && +istDay(toDate(p.verifiedAt)).slice(8, 10) <= uptoDay).reduce((a, p) => a + (+p.amount || 0), 0);
+  const nowSum = sumIn(mo, dayN), prevSum = sumIn(prevMo, dayN);
+  if (prevSum > 0) {
+    const ch = Math.round(((nowSum - prevSum) / prevSum) * 100);
+    trends.push(`Fees this month so far: Rs. ${nowSum.toLocaleString("en-IN")} (${ch >= 0 ? "+" : ""}${ch}% vs the same days last month)`);
+    if (ch <= -40 && dayN >= 10) warn(`Fee collection is ${-ch}% lower than at this point last month.`);
+  }
+});
+
+// 16. ✨ AI insights (Google Gemini). Privacy: ONLY totals are sent — no names, phone numbers, IDs, photos or documents.
+let aiOut = null;
+await job("AI insights", cfg.ai && !!process.env.GEMINI_API_KEY, async () => {
+  pays = pays || await all("payments");
+  const att30 = (await db.collection("attendance").where("day", ">=", addDays(today, -30)).where("day", "<=", yesterday).get()).docs.map((d) => d.data());
+  const perDay = {}; att30.forEach((a) => (perDay[a.day] = (perDay[a.day] || 0) + 1));
+  const perBatch = {}; att30.forEach((a) => (perBatch[a.batch || "none"] = (perBatch[a.batch || "none"] || 0) + 1));
+  const act = students.filter((s) => s.status === "active");
+  const byBatch = {}; act.forEach((s) => (byBatch[s.batch || "none"] = (byBatch[s.batch || "none"] || 0) + 1));
+  const byProg = {}; act.forEach((s) => (byProg[s.program || "none"] = (byProg[s.program || "none"] || 0) + 1));
+  const mo = today.slice(0, 7), ver = pays.filter((p) => p.status === "verified" && toDate(p.verifiedAt));
+  const facts = {
+    date: nice(today), weekday: new Date(today + "T12:00:00Z").toLocaleDateString("en-IN", { weekday: "long", timeZone: "UTC" }),
+    pool_closed_on: "Mondays", active_students: act.length, active_by_batch: byBatch, active_by_program: byProg,
+    applications_waiting: students.filter((s) => ["applied", "fee_submitted", "readmit"].includes(s.status)).length,
+    payments_waiting_check: pays.filter((p) => p.status === "pending").length,
+    fees_received_this_month_rs: ver.filter((p) => istDay(toDate(p.verifiedAt)).slice(0, 7) === mo).reduce((a, p) => a + (+p.amount || 0), 0),
+    monthly_subscription_enabled: portal.monthlySub === true,
+    checkins_per_day_last_30: perDay, checkins_by_batch_last_30: perBatch,
+    students_absent_10_days_or_more: students.filter((s) => s.status === "active").length - new Set(att30.filter((a) => a.day >= addDays(today, -10)).map((a) => a.uid)).size,
+    data_health_issue_count: health.length, trends,
+  };
+  const lang = cfg.aiLanguage === "bn" ? "Bengali (Bangla script)" : cfg.aiLanguage === "en" ? "English" : "English, and then the same points again in Bengali (Bangla script)";
+  const prompt = `You are the operations analyst for Dreamer Swimming Foundation, a swimming school in Barasat, India. Using ONLY the JSON facts below, write at most 5 short bullet points for the office: what stands out (attendance patterns, busy or empty batches, money, backlog of applications or payments) and one practical action for each. Be specific with numbers, no greetings, no headings, no markdown symbols other than "- " at the start of each bullet. If everything is normal, say so briefly. Write in ${lang}.\n\nFACTS:\n${JSON.stringify(facts)}`;
+  const model = process.env.GEMINI_MODEL || "gemini-flash-latest";
+  const base = process.env.GEMINI_ENDPOINT || "https://generativelanguage.googleapis.com";
+  const res = await fetch(`${base}/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+    method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY },
+    body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: { temperature: 0.4, maxOutputTokens: 900 } }),
+    signal: AbortSignal.timeout(45000),
+  });
+  if (!res.ok) throw new Error(`Gemini answered ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  const j = await res.json();
+  const text = ((j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || []).map((p) => p.text || "").join("").trim();
+  if (!text) throw new Error("Gemini returned no text.");
+  aiOut = { text: text.slice(0, 3000), model: j.modelVersion || model, at: Timestamp.fromDate(now) };
+  say("✨ AI insights written (from totals only).");
+});
+
+// 17. daily summary for admins
 let summary = null;
 await job("Daily summary", cfg.dailySummary, async () => {
   const pays = await all("payments");
@@ -388,7 +455,7 @@ await job("Daily summary", cfg.dailySummary, async () => {
     deletionRequests: students.filter((s) => s.deleteRequested).length,
     healthItems: health.length,
   };
-  const text = `Good morning! Here is today's summary (${nice(today)}):\n\n• New applications / re-admissions waiting: ${summary.applications}\n• Payments to check: ${summary.paymentsToCheck}\n• Students who came yesterday: ${summary.attendanceYesterday}\n• Active students: ${summary.activeStudents}\n${summary.deletionRequests ? `• Data deletion requests: ${summary.deletionRequests} (please handle within 30 days)\n` : ""}\n${health.length ? `Needs a look (${health.length}):\n${health.slice(0, 10).map((h) => (h.level === "error" ? "⛔ " : "⚠️ ") + h.text).join("\n")}\n\n` : ""}What Autopilot did today:\n${actions.length ? actions.map((a) => "• " + a).join("\n") : "• Nothing needed today."}\n\nOpen the Staff portal: ${SITE}admin.html`;
+  const text = `Good morning! Here is today's summary (${nice(today)}):\n\n• New applications / re-admissions waiting: ${summary.applications}\n• Payments to check: ${summary.paymentsToCheck}\n• Students who came yesterday: ${summary.attendanceYesterday}\n• Active students: ${summary.activeStudents}\n${summary.deletionRequests ? `• Data deletion requests: ${summary.deletionRequests} (please handle within 30 days)\n` : ""}\n${health.length ? `Needs a look (${health.length}):\n${health.slice(0, 10).map((h) => (h.level === "error" ? "⛔ " : "⚠️ ") + h.text).join("\n")}\n\n` : ""}${trends.length ? `Trends:\n${trends.map((t) => "• " + t).join("\n")}\n\n` : ""}${aiOut ? `✨ AI insights:\n${aiOut.text}\n\n` : ""}What Autopilot did today:\n${actions.length ? actions.map((a) => "• " + a).join("\n") : "• Nothing needed today."}\n\nOpen the Staff portal: ${SITE}admin.html`;
   if (summary.applications || summary.paymentsToCheck || health.length || summary.deletionRequests)
     await sendOnce(`auto_summary_${today}`, { kind: "summary", audience: "admins", title: `Today: ${summary.applications} application(s), ${summary.paymentsToCheck} payment(s) to check${health.length ? `, ${health.length} data item(s)` : ""}`, body: text.slice(0, 1900) });
   staff.filter((x) => x.active && x.role === "admin").forEach((a) => mails.push({ to: a.id, subject: `Daily summary — ${summary.applications} applications, ${summary.paymentsToCheck} payments to check`, text }));
@@ -413,7 +480,7 @@ let pushRes = null;
 await job("Phone notifications", cfg.push, async () => { pushRes = await deliverPush(); if (pushRes.sent) say(`Sent ${pushRes.sent} phone notification(s) for ${pushRes.messages} message(s).`); });
 
 // ---------- status + activity log
-await db.doc("autopilot/status").set({ lastRun: FieldValue.serverTimestamp(), ok: problems.length === 0, today, actions: actions.concat(problems.map((p) => "Problem — " + p)), summary, emails: sent, health, push: pushRes, version: "3.0.0" });
+await db.doc("autopilot/status").set({ lastRun: FieldValue.serverTimestamp(), ok: problems.length === 0, today, actions: actions.concat(problems.map((p) => "Problem — " + p)), summary, emails: sent, health, trends, push: pushRes, version: "3.1.0", ai: aiOut || (cfg.ai && process.env.GEMINI_API_KEY ? prev.ai || null : null) });
 await db.collection("audit").add({ at: FieldValue.serverTimestamp(), by: "autopilot", action: "Autopilot run", target: `${actions.length} action(s)`, detail: (actions.concat(problems)).join(" | ").slice(0, 300) });
 console.log(problems.length ? `Finished with ${problems.length} problem(s).` : "Finished.");
 process.exit(problems.length ? 1 : 0);

@@ -137,6 +137,20 @@ Notices, reminders, meetings and reports can pop up on phones, like an app. Work
 2. In `config.js` add one line inside `window.DSF = { … }`: `vapidKey: "PASTE-THE-KEY",` and upload `config.js`.
 3. Students and staff tap **Turn on notifications** in the portal. On iPhone, they must first add the site to the Home Screen (Share → Add to Home Screen) and open it from there.
 
+### ✨ AI insights (optional, free, 3 minutes)
+
+Autopilot can ask Google Gemini for a short daily analysis (busy or empty batches, attendance trends, fee collection, backlog) with one action per point, in English, বাংলা or both (Settings → Autopilot). It appears on the Overview and in the admins' daily summary.
+
+1. Open https://aistudio.google.com/apikey with the office Google account → **Create API key**.
+2. GitHub → **Settings → Secrets and variables → Actions → New repository secret**: name `GEMINI_API_KEY`, value the key.
+3. Optional: a repository *variable* `GEMINI_MODEL` picks another model (default `gemini-flash-latest`, which always points to Google's current Flash model).
+
+**Privacy:** only totals are sent (counts per batch, amounts, trends). Names, phone numbers, Student IDs, emails, photos and documents never leave Firebase. An automatic test checks this on every change.
+
+### Timing
+
+GitHub delays scheduled jobs when it is busy, so Autopilot is scheduled twice each morning (about 6:11 and 8:53 AM); the second run does nothing if the first already worked. Phone notifications are delivered at :07, :22, :37 and :52 past each hour — usually within 15 minutes, sometimes up to an hour. **Actions → Phone notifications → Run workflow** sends waiting ones immediately. Settings → Phone notifications → *Send me a test notification* checks your phone.
+
 GitHub pauses scheduled jobs in repositories with no activity for 60 days and emails you first. If the Overview says Autopilot "hasn't run", open Actions → Autopilot → **Enable workflow**.
 
 ## Record keeping (audit)
@@ -159,6 +173,15 @@ The portal keeps records the way an auditor expects:
 
 Every change to the database rules, Autopilot or tests runs `.github/workflows/tests.yml`. It starts the official Firebase emulator, checks over 110 security rules (who can read and change what) and runs Autopilot on sample data. Results are saved to the `ci-results` branch.
 
+## Lists, filters and reports (v3.1)
+
+- All dates are shown as **DD/MM/YYYY** (date pickers follow the phone's own language setting).
+- Applications, students and staff are **numbered 1, 2, 3…** with totals.
+- **Payment history** filters: search (name, Student ID, UTR, bill no.), date range, *This month / Last month / This year*, status (verified, cancelled, rejected), UPI or cash, fee head — with the total received; *Export CSV* exports what you see.
+- **Attendance**: one student's history filters by date range and QR/manual; the **Attendance register** shows everyone for any period by batch or program, with present / open days and % (under 50% highlighted), and exports CSV.
+- *Add new staff*, *Upload to the Magazine* and *Post a notice* stay folded until you tap them.
+- **Monthly subscription** is off by default (Settings → Payments). When off, the Overview doesn't list unpaid months and Autopilot sends no subscription reminders.
+
 ## Sessions and easy maintenance
 
 - **Settings → Session**: open a new session every year (name, start date, length — 6 months by default). **Extend** adds 1–6 months and can push students' "valid till" with it. **Close** stops admissions and QR check-in and can set all active students to inactive. Past sessions stay listed.
@@ -176,6 +199,8 @@ Every change to the database rules, Autopilot or tests runs `.github/workflows/t
 - **Attendance**: switch QR check-in off on holidays; optionally allow it only during batch hours.
 - **Security**: automatic staff sign-out after inactivity, and whether trainers may post notices and magazine items.
 - **Activity log**: who did what and when. Entries can't be edited or deleted, even by admins.
+- Settings open **folded**; tap a section (or a status tile) to open it, or *Show all*. Sections you open stay open next time.
+- **Clear past session history** (Settings → Session) removes closed sessions from the list and from the website. Students, payments and attendance are not touched.
 - **Start fresh**: deletes test data (students, attendance, certificates, notices, magazine, messages) after you type START FRESH. Staff, settings, the QR, the log and all payments and receipts (books of account) are kept; bill numbers continue.
 
 The database rules enforce these switches, so they can't be bypassed from a browser. **Re-publish `firestore.rules` after every update.**

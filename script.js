@@ -131,7 +131,7 @@ siteReady.then(function (site) {
     if (site) {
       var hol = (site.holidays || []).filter(function (h) { return String(h).slice(0, 10) === todayIso; })[0];
       if (site.sessionName && site.sessionOpen === false) { state = "closed"; text = "Season break · " + site.sessionName + " has ended · see the notice board for the next session"; }
-      else if (site.sessionStart && todayIso < site.sessionStart) { state = "closed"; text = site.sessionName + " starts " + new Date(site.sessionStart + "T12:00:00Z").toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" }); }
+      else if (site.sessionStart && todayIso < site.sessionStart) { state = "closed"; text = site.sessionName + " starts " + site.sessionStart.split("-").reverse().join("/"); }
       else if (hol) { state = "closed"; text = "Closed today" + (String(hol).slice(11) ? " (" + String(hol).slice(11) + ")" : " (holiday)"); }
     }
     if (pill) { pill.hidden = false; pill.dataset.state = state; $id("poolStatusText").textContent = text; }
@@ -2630,7 +2630,7 @@ if ("serviceWorker" in navigator && window.isSecureContext) {
     var nb = document.getElementById("liveNotices"), pb = document.getElementById("livePhotos");
     notices.forEach(function (n) {
       var a = el("a", "live-notice" + (n.important ? " important" : "")); a.href = "notices.html";
-      a.appendChild(el("span", "live-date", n.createdAt ? new Date(n.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : ""));
+      a.appendChild(el("span", "live-date", n.createdAt ? new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date(n.createdAt)).split("-").reverse().join("/") : ""));
       a.appendChild(el("b", "", n.title || "Notice"));
       a.appendChild(el("span", "live-text", String(n.text || "").slice(0, 110) + (String(n.text || "").length > 110 ? "…" : "")));
       nb.appendChild(a);

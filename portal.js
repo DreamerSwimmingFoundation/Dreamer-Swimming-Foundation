@@ -9,8 +9,9 @@ const FBC = CFG.firebase || {};
 const root = document.getElementById("app");
 const KIND = root ? root.dataset.portal : "";
 
-const APP_VERSION = "3.0.0";
+const APP_VERSION = "3.1.0";
 const CHANGELOG = [
+  ["3.1.0", "Dates as DD/MM/YYYY everywhere, serial numbers in lists, payment and attendance filters with an attendance register, settings folded by default, clear past sessions, monthly subscription off by default, AI insights from Autopilot."],
   ["3.0.0", "Audit-ready records: receipts are cancelled, never deleted; every change keeps its old version; daily sealed activity log. Smarter Autopilot with data-health checks and phone notifications."],
   ["2.6.0", "Re-admission, notification bell, parents' and trainers' meetings with replies, Autopilot."],
   ["2.5.0", "Sessions, website banner and holidays, needs-attention panel, backup."],
@@ -61,7 +62,7 @@ const istDay = (d = new Date()) => new Intl.DateTimeFormat("en-CA", { timeZone: 
 const plusMonths = (iso, m) => { const d = new Date(iso + "T12:00:00Z"); d.setUTCMonth(d.getUTCMonth() + (+m || 12)); return d.toISOString().slice(0, 10); };
 // admin-controlled switches (Settings tab); safe defaults when nothing is saved yet
 const PORTAL_DEFAULTS = { sessionId: "", admissionsOpen: true, admissionsNote: "", checkinOpen: true, checkinHoursOnly: false, trainersPublish: true,
-  autoDeleteProof: false, staffIdleMin: 30, validityMonths: 12, upiId: "", upiName: "" };
+  autoDeleteProof: false, staffIdleMin: 30, validityMonths: 12, upiId: "", upiName: "", monthlySub: false };
 async function getPortal() {
   try { const d = await F.getDoc(F.doc(db, "settings", "portal")); return Object.assign({}, PORTAL_DEFAULTS, d.exists() ? d.data() : {}); }
   catch (e) { return Object.assign({}, PORTAL_DEFAULTS); }
@@ -70,7 +71,7 @@ function applyPortal(pt) { if (pt.upiId) { CFG.upiId = pt.upiId; CFG.upiName = p
 // ---------- sessions (one swimming season, usually 6 months; can be extended)
 const lastDayBefore = (iso) => { const d = new Date(iso + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() - 1); return d.toISOString().slice(0, 10); };
 const sessionEnd = (start, months) => lastDayBefore(plusMonths(start, months));
-const monthSpan = (a, b) => `${new Date(a + "T12:00:00Z").toLocaleDateString("en-IN", { month: "short", year: "numeric", timeZone: "UTC" })} – ${new Date(b + "T12:00:00Z").toLocaleDateString("en-IN", { month: "short", year: "numeric", timeZone: "UTC" })}`;
+const monthSpan = (a, b) => `${fmtDate(a)} – ${fmtDate(b)}`;
 async function getSession(pt) {
   const id = (pt || A.portal || S.portal || {}).sessionId; if (!id) return null;
   try { const d = await F.getDoc(F.doc(db, "sessions", id)); return d.exists() ? Object.assign({ id }, d.data()) : null; } catch (e) { return null; }
@@ -126,7 +127,9 @@ function toDate(v) {
   if (typeof v === "string") return /^\d{4}-\d{2}-\d{2}$/.test(v) ? new Date(v + "T00:00:00+05:30") : new Date(v);
   return v instanceof Date ? v : null;
 }
-const fmtDate = (v) => { const d = toDate(v); return d ? d.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" }) : "—"; };
+// every date on the site is shown as DD/MM/YYYY (India time)
+const fmtDate = (v) => { const d = toDate(v); if (!d || isNaN(d)) return "—"; const [y, m, dd] = istDay(d).split("-"); return `${dd}/${m}/${y}`; };
+const fmtDay = (iso) => `${new Date(iso + "T12:00:00Z").toLocaleDateString("en-IN", { weekday: "long", timeZone: "UTC" })}, ${fmtDate(iso)}`;
 const fmtTime = (v) => { const d = toDate(v); return d ? d.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" }) : "—"; };
 // Only a JPEG data URL produced by compressPhoto() is ever put into the page
 const PHOTO_RE = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/;
@@ -561,7 +564,8 @@ function wireApplication() {
 // ---------- fee payment (admission + later fees)
 function payForm(mode, idPrefix = "p") {
   const upi = !!CFG.upiId, adm = mode === "admission", fees = S.fees || {};
-  const def = (h) => (h === "Admission Fees" && adm ? fees.admission : h === "Subscription" && !adm ? fees.monthly : "") || "";
+  const subOn = ((A && A.portal) || (S && S.portal) || {}).monthlySub === true;
+  const def = (h) => (h === "Admission Fees" && adm ? fees.admission : h === "Subscription" && !adm && subOn ? fees.monthly : "") || "";
   const rows = (adm ? HEADS : HEADS.filter((h) => h !== "Admission Fees")).map((h) => {
     const fixed = adm && h === "Admission Fees" && fees.admission;
     return `<div class="head-row"><label for="${idPrefix}_h${HEADS.indexOf(h)}">${esc(h)}${adm && h === "Admission Fees" ? " *" : ""}</label>
@@ -1234,7 +1238,7 @@ async function wireInbox() {
 const plusDays = (iso, n) => { const d = new Date(iso + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 function meetLine(m) {
   if (!isMeeting(m)) return "";
-  return `<p class="meet-when"><b>${m.meetDate ? new Date(m.meetDate + "T12:00:00Z").toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }) : ""}${m.meetTime ? ", " + esc(fmt12(m.meetTime)) : ""}</b>${m.place ? " · " + esc(m.place) : ""}${/^https:\/\//.test(m.link || "") ? ` · <a href="${esc(m.link)}" target="_blank" rel="noopener">Join online</a>` : ""}</p>`;
+  return `<p class="meet-when"><b>${m.meetDate ? fmtDay(m.meetDate) : ""}${m.meetTime ? ", " + esc(fmt12(m.meetTime)) : ""}</b>${m.place ? " · " + esc(m.place) : ""}${/^https:\/\//.test(m.link || "") ? ` · <a href="${esc(m.link)}" target="_blank" rel="noopener">Join online</a>` : ""}</p>`;
 }
 const fmt12 = (t) => { const [h, mi] = String(t).split(":").map(Number); return isNaN(h) ? t : `${((h + 11) % 12) + 1}:${String(mi || 0).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`; };
 function icsFor(m) {
@@ -1611,10 +1615,13 @@ function attentionPanel(st, pay) {
   const ending = act.filter((s) => s.validTill && s.validTill >= today && s.validTill <= soon).sort((a, b) => a.validTill.localeCompare(b.validTill));
   const bday = act.filter((s) => s.dob && s.dob.slice(5) === today.slice(5));
   const fee = (S.fees && S.fees.monthly) || "";
+  // (monthly reminders only when the monthly subscription is switched on)
   const row = (s, extra, msg) => `<div class="mini-row"><span><b>${esc(s.name)}</b><small>${esc(s.studentId || "")} · ${esc(s.batch || "—")}${extra ? " · " + extra : ""}</small></span><span class="row-actions">${s.phone ? `<a class="btn btn-outline btn-sm wa" target="_blank" rel="noopener" href="${waLink(s.phone, msg)}">WhatsApp</a>` : ""}<button type="button" class="btn-link" data-open="${s.id}">Open</button></span></div>`;
   const box = (id, title, list, render, empty) => `<details class="attn" id="${id}" ${list.length ? "open" : ""}><summary><b>${title}</b> <span class="badge ${list.length ? "warn" : "ok"}">${list.length}</span></summary>${list.length ? list.slice(0, 50).map(render).join("") + (list.length > 50 ? `<p class="form-note">…and ${list.length - 50} more.</p>` : "") : `<p class="form-note">${empty}</p>`}</details>`;
+  const subOn = A.portal && A.portal.monthlySub === true;
   return `<section class="form-card wide"><h3>Needs attention</h3>
-    ${box("attDue", `Subscription not received for ${label}`, due, (s) => row(s, "", `Hello ${s.name}, this is a gentle reminder from Dreamer Swimming Foundation that the subscription${fee ? ` of Rs. ${fee}` : ""} for ${label} is due. You can pay by UPI from the Student portal. Thank you!`), "Everyone has paid this month. 🎉")}
+    ${subOn ? "" : `<p class="form-note">Monthly subscription is off (Settings → Payments), so unpaid months aren't tracked.</p>`}
+    ${!subOn ? "" : box("attDue", `Subscription not received for ${label}`, due, (s) => row(s, "", `Hello ${s.name}, this is a gentle reminder from Dreamer Swimming Foundation that the subscription${fee ? ` of Rs. ${fee}` : ""} for ${label} is due. You can pay by UPI from the Student portal. Thank you!`), "Everyone has paid this month. 🎉")}
     ${box("attEnd", "Membership ending in the next 30 days", ending, (s) => row(s, "valid till " + fmtDate(s.validTill), `Hello ${s.name}, your Dreamer Swimming Foundation membership is valid till ${fmtDate(s.validTill)}. Please contact us to renew. Thank you!`), "No memberships ending soon.")}
     ${bday.length ? box("attBday", "Birthdays today", bday, (s) => row(s, "turns " + ageOn(s.dob), `Happy birthday, ${s.name}! 🎂 Wishing you a wonderful year in and out of the water. — Dreamer Swimming Foundation`), "") : ""}
   </section>`;
@@ -1625,14 +1632,22 @@ async function setupChecklist() {
   const items = [
     [!!(fees && fees.admission), "Set the admission fees", "settings"],
     [!!(CFG.upiId), "Add your UPI ID so students see a payment QR", "settings"],
-    [!!(cnt && cnt.exists() && cnt.data().bill), "Set the next bill (receipt) number", "settings"],
+    [!!(cnt && cnt.exists() && typeof cnt.data().bill === "number"), "Set the next bill (receipt) number (Settings → Payments → Save)", "settings"],
     [!!(kiosk && kiosk.exists() && kiosk.data().code && !kiosk.data().day), "Create the check-in QR", "attendance"],
-    [!!(pt && pt.exists() && pt.data().acc), "Set the check-in point at the pool", "attendance"],
+    [!!(pt && pt.exists() && typeof pt.data().lat === "number"), "Set the check-in point at the pool", "attendance"],
   ];
-  if (items.every((x) => x[0])) return "";
+  if (items.every((x) => x[0])) return pt && pt.exists() && !pt.data().acc ? `<p class="callout info">Tip: the check-in point uses the Google Maps pin. For the most accurate ${CHECKIN_RADIUS_M} m check, stand next to the QR poster and tap <b>Attendance → Set check-in point here</b>.</p>` : "";
   return `<section class="form-card wide setup"><h3>Finish setting up</h3><ul class="checklist">${items.map(([ok, t, tab]) => `<li class="${ok ? "done" : ""}"><span aria-hidden="true">${ok ? "✓" : "○"}</span> ${ok ? esc(t) : `<a href="#${tab}" data-go="${tab}">${esc(t)}</a>`}</li>`).join("")}</ul></section>`;
 }
 
+
+function aiBox(ai) {
+  if (!ai || !ai.text) return "";
+  const lines = String(ai.text).split(/\n+/).map((l) => l.replace(/^[-*•\d.)\s]+/, "").trim()).filter(Boolean).slice(0, 12);
+  return `<section class="form-card wide ai-box"><div class="sec-head"><h3>✨ AI insights</h3><small class="form-note">${fmtDate(ai.at)} · ${esc(ai.model || "Gemini")}</small></div>
+    <ul class="ai-list">${lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>
+    <p class="form-note">Written by AI from totals only (no names or phone numbers are shared). Check before acting.</p></section>`;
+}
 async function tOverview(p) {
   const [st, pay, att] = await Promise.all([students(true), payments(true), F.getDocs(F.query(F.collection(db, "attendance"), F.where("day", "==", istDay())))]);
   const apps = st.filter((s) => ["applied", "fee_submitted"].includes(s.status)).length;
@@ -1647,7 +1662,7 @@ async function tOverview(p) {
   const sessBox = ss ? `<p class="session-chip"><span>${esc(ss.name)}</span> ${monthSpan(ss.start, ss.end)} · ${sessionOpen(ss) ? (today_ => today_ > ss.end ? `<b class="warn-t">ended ${fmtDate(ss.end)}: extend or close it in Settings</b>` : `${Math.max(0, Math.round((new Date(ss.end) - new Date(today_)) / 86400000))} days left`)(istDay()) : "closed"}</p>` : (A.role === "admin" ? `<p class="session-chip"><a href="#settings" data-go="settings">Open a session in Settings</a></p>` : "");
   const health = ap && ap.status && ap.status.health ? ap.status.health : [];
   const healthBox = health.length ? `<details class="form-card wide health"${health.some((h) => h.level === "error") ? " open" : ""}><summary><b>Data health</b> <span class="badge ${health.some((h) => h.level === "error") ? "bad" : "warn"}">${health.length} to check</span> <small>found by Autopilot ${fmtDate(ap.status.lastRun)}</small></summary><ul class="plain-list">${health.slice(0, 30).map((h) => `<li class="h-${h.level}">${h.level === "error" ? "⛔" : "⚠️"} ${esc(h.text)}</li>`).join("")}</ul></details>` : "";
-  p.innerHTML = `${setup}${apLine}${healthBox}${sessBox}<div class="push-row">${pushButton()}</div><div class="stat-grid">
+  p.innerHTML = `${setup}${apLine}${healthBox}${ap && ap.status ? aiBox(ap.status.ai) : ""}${sessBox}<div class="push-row">${pushButton()}</div><div class="stat-grid">
       <button type="button" class="stat" data-go="applications"><b>${apps}</b><span>Applications waiting</span></button>
       <button type="button" class="stat" data-go="payments"><b>${pend}</b><span>Payments to verify</span></button>
       <button type="button" class="stat" data-go="students"><b>${act}</b><span>Active students</span></button>
@@ -1696,11 +1711,11 @@ async function tApplications(p) {
   const [st, pay] = await Promise.all([students(true), payments(true)]);
   const list = st.filter((s) => ["applied", "fee_submitted", "readmit"].includes(s.status)).sort(byNewest("createdAt"));
   if (!list.length) { p.innerHTML = `<p class="empty">No applications waiting.</p>`; return; }
-  p.innerHTML = list.map((s) => {
+  p.innerHTML = `<p class="list-count">${plural(list.length, "application")} waiting</p>` + list.map((s, i) => {
     const adm = pay.filter((x) => x.uid === s.id && isAdmissionPay(x));
     return `<article class="app-card" data-id="${s.id}">
       ${s.status === "readmit" ? `<p class="readmit-tag"><span class="badge info">Re-admission</span> ${esc(s.studentId || "")} · requested ${fmtDate(s.readmitAt)} · wants ${esc(s.readmitProgram || s.program)} / ${esc(s.readmitBatch || "any batch")}</p>` : ""}
-      <div class="app-head">${safePhoto(s.photo) ? `<img src="${safePhoto(s.photo)}" alt="" class="avatar-lg">` : ""}<div><h3>${esc(s.name)}</h3><p>${esc(s.program)} · ${esc(s.batch || "No batch preference")}</p><p class="form-note">Applied ${fmtDate(s.createdAt)} · ${badge(s.status)}</p></div></div>
+      <div class="app-head">${safePhoto(s.photo) ? `<img src="${safePhoto(s.photo)}" alt="" class="avatar-lg">` : ""}<div><h3><span class="sl">${i + 1}</span>${esc(s.name)}</h3><p>${esc(s.program)} · ${esc(s.batch || "No batch preference")}</p><p class="form-note">Applied ${fmtDate(s.createdAt)} · ${badge(s.status)}</p></div></div>
       <dl class="info-grid"><dt>Age</dt><dd>${ageOn(s.dob)} (born ${fmtDate(s.dob)})${ageOn(s.dob) < 5 ? ` <span class="badge bad">Under 5</span>` : ""}</dd><dt>Sex</dt><dd>${esc(s.gender || "—")}</dd><dt>Novice / Swimmer</dt><dd>${esc(s.level || "—")}</dd><dt>Mobile</dt><dd><a href="tel:${esc(s.phone)}">${esc(s.phone)}</a></dd><dt>Emergency</dt><dd>${esc(s.emergency)}</dd>
         <dt>Father / guardian</dt><dd>${esc(s.guardian || "—")}${s.guardianConsent ? " (accepted declaration)" : ""}</dd><dt>Mother</dt><dd>${esc(s.mother || "—")}</dd><dt>Blood group</dt><dd>${esc(s.blood || "—")}</dd><dt>Height / weight</dt><dd>${esc([s.height && s.height + " cm", s.weight && s.weight + " kg"].filter(Boolean).join(" / ") || "—")}</dd>
         <dt>Address</dt><dd>${esc([s.address, s.po && "P.O. " + s.po, s.ps && "P.S. " + s.ps, s.dist, s.pin].filter(Boolean).join(", ") || "—")}</dd><dt>Email</dt><dd>${esc(s.email || "—")}</dd>
@@ -1807,7 +1822,8 @@ async function tPayments(p) {
   const offFee = (x) => { const it = payItems(x); return (fees.admission && it["Admission Fees"] && +it["Admission Fees"] !== +fees.admission) ? ["Admission Fees", fees.admission] : (fees.monthly && it.Subscription && it.Subscription % fees.monthly) ? ["Subscription", fees.monthly] : null; };
   const row = (x, pending) => {
     const off = pending && offFee(x);
-    return `<div class="pay-card${pending ? "" : " done"}" data-id="${esc(x.id)}" data-utr="${esc(x.utr || "")}">
+    const hd = pending ? "" : ` data-st="${esc(x.status)}" data-m="${esc(x.method || "")}" data-day="${istDay(toDate(x.verifiedAt) || toDate(x.createdAt) || new Date())}" data-heads="${esc(Object.keys(payItems(x)).join("|"))}" data-amt="${+x.amount || 0}"`;
+    return `<div class="pay-card${pending ? "" : " done"}" data-id="${esc(x.id)}" data-utr="${esc(x.utr || "")}"${hd}>${pending ? "" : `<span class="sl"></span>`}
       ${pending ? `<input type="checkbox" class="pay-sel" aria-label="Select payment of ${esc(x.name)}">` : ""}
       <span class="pay-main"><b>${esc(x.name)}</b> <small>${esc(x.studentId || "Applicant")} · ${esc(x.purpose)} · ${fmtDate(x.createdAt)} ${fmtTime(x.createdAt)}</small>
         <span class="pay-utr">${x.method === "upi" ? `UTR <code>${esc(x.utr || "—")}</code> <button type="button" class="btn-link" data-copy="${esc(x.utr || "")}">Copy</button>` : "Cash at the pool"}
@@ -1822,7 +1838,17 @@ async function tPayments(p) {
         <div class="cta-row"><button type="button" class="btn btn-outline btn-sm" id="bankGo">Find matches</button><button type="button" class="btn btn-solid btn-sm" id="bankVerify" hidden>Verify matched</button><span class="form-note" id="bankOut" aria-live="polite"></span></div></details>` : ""}
       <div id="pendList">${pend.map((x) => row(x, true)).join("") || `<p class="empty">Nothing to verify.</p>`}</div>
       ${pend.length ? `<div class="cta-row"><button type="button" class="btn btn-outline btn-sm" id="selAll">Select all</button><button type="button" class="btn btn-solid btn-sm" id="verifySel" disabled>Verify selected</button></div>` : ""}</section>
-    <section class="form-card wide"><div class="sec-head"><h3>History</h3><button type="button" class="btn btn-outline btn-sm" id="payCsv">Export CSV</button></div>${done.map((x) => row(x, false)).join("") || `<p class="empty">No payments yet.</p>`}</section>`;
+    <section class="form-card wide"><div class="sec-head"><h3>Payment history</h3><button type="button" class="btn btn-outline btn-sm" id="payCsv">Export CSV</button></div>
+      <div class="filters" id="payFilters">
+        <input type="search" id="hpQ" placeholder="Name, Student ID, UTR or bill no." aria-label="Search payment history">
+        <label>From <input type="date" id="hpFrom"></label><label>To <input type="date" id="hpTo" max="${istDay()}"></label>
+        <select id="hpSt" aria-label="Status"><option value="">Any status</option><option value="verified">Verified</option><option value="void">Cancelled</option><option value="rejected">Rejected</option></select>
+        <select id="hpM" aria-label="Method"><option value="">UPI + cash</option><option value="upi">UPI</option><option value="cash">Cash</option></select>
+        <select id="hpH" aria-label="Fee head"><option value="">All fee heads</option>${HEADS.map((h) => `<option>${esc(h)}</option>`).join("")}</select>
+        <span class="chip-row"><button type="button" class="chip" data-range="month">This month</button><button type="button" class="chip" data-range="last">Last month</button><button type="button" class="chip" data-range="year">This year</button><button type="button" class="chip" data-range="">All</button></span>
+      </div>
+      <p class="list-count" id="hpSum"></p>
+      <div id="payHist">${done.map((x) => row(x, false)).join("") || `<p class="empty">No payments yet.</p>`}</div></section>`;
   const setStatus = (ids, ok) => (ok ? verifyMany(ids) : (ids.forEach((id) => logAct("Rejected payment", id)), Promise.all(ids.map((id) => { const b = F.writeBatch(db); addHistory(b, "payments", id, pay.find((y) => y.id === id), { status: "rejected" }, "Payment rejected"); b.update(F.doc(db, "payments", id), { status: "rejected", verifiedBy: user.email, verifiedAt: F.serverTimestamp() }); return b.commit(); }))));
   $$("[data-ph]", p).forEach((b) => (b.onclick = () => { const x = pay.find((y) => y.id === b.dataset.ph); showHistory("payments", x.id, `${x.name} · ${money(x.amount)}${x.billNo ? " · Bill No. " + x.billNo : ""}`); }));
   $$("[data-void]", p).forEach((b) => (b.onclick = () => {
@@ -1868,7 +1894,26 @@ async function tPayments(p) {
   if ($("#bankVerify")) $("#bankVerify").onclick = async (ev) => {
     try { await busy(ev.currentTarget, "Verifying…", () => setStatus(matched.map((x) => x.id), true)); toast(`${matched.length} matched payment${matched.length > 1 ? "s" : ""} verified.`); tPayments(p); } catch (e) { toast(errText(e), "error"); }
   };
-  $("#payCsv").onclick = () => csv("payments.csv", [["Date", "Bill No.", "Student ID", "Name"].concat(HEADS, ["Total", "Method", "UTR", "Status", "Verified by"])].concat(pay.map((x) => { const it = payItems(x); return [fmtDate(x.createdAt), x.billNo || "", x.studentId, x.name].concat(HEADS.map((h) => it[h] || ""), [x.amount, x.method, x.utr || "", x.status, x.verifiedBy || ""]); })));
+  const histShown = () => { const ids = new Set($$("#payHist .pay-card", p).filter((c) => !c.hidden).map((c) => c.dataset.id)); return done.filter((x) => ids.has(x.id)); };
+  const drawHist = () => {
+    const q = $("#hpQ").value.trim().toLowerCase(), a = $("#hpFrom").value, b = $("#hpTo").value, stt = $("#hpSt").value, m = $("#hpM").value, h = $("#hpH").value;
+    let n = 0, sum = 0;
+    $$("#payHist .pay-card", p).forEach((c) => {
+      const ok = (!q || c.textContent.toLowerCase().includes(q)) && (!a || c.dataset.day >= a) && (!b || c.dataset.day <= b) && (!stt || c.dataset.st === stt) && (!m || c.dataset.m === m) && (!h || c.dataset.heads.split("|").includes(h));
+      c.hidden = !ok; if (ok) { n++; $(".sl", c).textContent = n; if (c.dataset.st === "verified") sum += +c.dataset.amt; }
+    });
+    $("#hpSum").textContent = `${plural(n, "payment")} shown · ${money(sum)} received${a || b ? ` (${a ? fmtDate(a) : "start"} – ${b ? fmtDate(b) : "today"})` : ""}`;
+  };
+  $$("#payFilters input, #payFilters select", p).forEach((el) => (el.oninput = drawHist));
+  $$("[data-range]", p).forEach((c) => (c.onclick = () => {
+    const t = istDay(), y = t.slice(0, 4), mo = t.slice(0, 7), r = c.dataset.range;
+    const lastM = plusMonths(mo + "-01", -1).slice(0, 7);
+    $("#hpFrom").value = r === "month" ? mo + "-01" : r === "last" ? lastM + "-01" : r === "year" ? y + "-01-01" : "";
+    $("#hpTo").value = r === "last" ? lastDayBefore(mo + "-01") : "";
+    $$("[data-range]", p).forEach((x) => x.classList.toggle("on", x === c)); drawHist();
+  }));
+  drawHist();
+  $("#payCsv").onclick = () => csv("payments.csv", [["Date", "Bill No.", "Student ID", "Name"].concat(HEADS, ["Total", "Method", "UTR", "Status", "Verified by"])].concat(pend.concat(histShown()).map((x) => { const it = payItems(x); return [fmtDate(x.createdAt), x.billNo || "", x.studentId, x.name].concat(HEADS.map((h) => it[h] || ""), [x.amount, x.method, x.utr || "", x.status, x.verifiedBy || ""]); })));
 }
 function csv(name, rows) {
   const q = (v) => { v = String(v == null ? "" : v); if (/^[=+\-@]/.test(v)) v = "'" + v; return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
@@ -1893,12 +1938,13 @@ async function renewStudents(list) {
 
 async function tStudents(p) {
   const st = await students(true);
-  p.innerHTML = `${A.session ? `<p class="session-chip"><span>${esc(A.session.name)}</span> ${monthSpan(A.session.start, A.session.end)} · ${sessionOpen(A.session) ? "open" : "closed"}</p>` : ""}<div class="toolbar"><button type="button" class="btn btn-coral btn-sm" id="renewAll" hidden>Renew</button><input type="search" id="sQ" placeholder="Search name, ID or phone" aria-label="Search students"><select id="sF" aria-label="Filter by status"><option value="active">Active</option><option value="inactive">Inactive</option><option value="rejected">Not approved</option><option value="">All</option></select></div><div id="sList" class="student-list"></div>`;
+  p.innerHTML = `${A.session ? `<p class="session-chip"><span>${esc(A.session.name)}</span> ${monthSpan(A.session.start, A.session.end)} · ${sessionOpen(A.session) ? "open" : "closed"}</p>` : ""}<div class="toolbar"><button type="button" class="btn btn-coral btn-sm" id="renewAll" hidden>Renew</button><input type="search" id="sQ" placeholder="Search name, ID or phone" aria-label="Search students"><select id="sF" aria-label="Filter by status"><option value="active">Active</option><option value="inactive">Inactive</option><option value="rejected">Not approved</option><option value="">All</option></select></div><p class="list-count" id="sCount"></p><div id="sList" class="student-list"></div>`;
   const draw = () => {
     const q = $("#sQ").value.trim().toLowerCase(), f = $("#sF").value;
     const list = st.filter((s) => (!f || s.status === f) && (!q || [s.name, s.studentId, s.phone].some((v) => String(v || "").toLowerCase().includes(q))))
       .sort((a, b) => String(a.name).localeCompare(b.name));
-    $("#sList").innerHTML = list.length ? list.map((s) => `<button type="button" class="student-row" data-open="${s.id}">${safePhoto(s.photo) ? `<img src="${safePhoto(s.photo)}" alt="" class="avatar">` : `<span class="avatar"></span>`}
+    $("#sCount").textContent = `${plural(list.length, "student")}${f ? " · " + ($("#sF").selectedOptions[0] || {}).textContent : ""} · ${st.filter((x) => x.status === "active").length} active in total`;
+    $("#sList").innerHTML = list.length ? list.map((s, i) => `<button type="button" class="student-row" data-open="${s.id}"><span class="sl">${i + 1}</span>${safePhoto(s.photo) ? `<img src="${safePhoto(s.photo)}" alt="" class="avatar">` : `<span class="avatar"></span>`}
       <span><b>${esc(s.name)}</b><small>${esc(s.studentId || "—")} · ${esc(s.program)} · ${esc(s.batch || "—")}</small></span><span>${badge(s.status)}${s.deleteRequested ? ` <span class="badge bad">Deletion requested</span>` : ""}</span></button>`).join("")
       : `<p class="empty">No students match.</p>`;
     $$("[data-open]", p).forEach((b) => (b.onclick = () => openStudent(b.dataset.open)));
@@ -2000,7 +2046,16 @@ async function tAttendance(p) {
     <section class="form-card wide"><div class="sec-head"><h3>Attendance</h3><div class="toolbar"><input type="date" id="attDay" value="${day}" max="${istDay()}" aria-label="Date"><button type="button" class="btn btn-outline btn-sm" id="attCsv">Export month (CSV)</button></div></div>
       <div id="attOut"><p class="form-note">Loading…</p></div>
       <form id="manual" class="manual" novalidate><label for="mSel">Mark present manually <span class="hint">(for swimmers without a phone)</span></label><div class="toolbar"><select id="mSel"><option value="">Choose student</option></select><button class="btn btn-solid btn-sm" type="submit">Mark present</button></div></form></section>
-    <section class="form-card wide"><div class="sec-head"><h3>Student attendance history</h3><div class="toolbar"><select id="hSel" aria-label="Choose student"><option value="">Choose student</option></select><button type="button" class="btn btn-outline btn-sm" id="hCsv" disabled>Export CSV</button></div></div><div id="hOut"><p class="form-note">Choose a student to see every check-in with time, batch and arrival.</p></div></section>`;
+    <section class="form-card wide"><div class="sec-head"><h3>Student attendance history</h3><div class="toolbar"><select id="hSel" aria-label="Choose student"><option value="">Choose student</option></select><button type="button" class="btn btn-outline btn-sm" id="hCsv" disabled>Export CSV</button></div></div><div class="filters" id="hFilters"><label>From <input type="date" id="hFrom"></label><label>To <input type="date" id="hTo" max="${istDay()}"></label><select id="hMeth" aria-label="How"><option value="">QR + manual</option><option value="qr">QR at the pool</option><option value="manual">Marked by staff</option></select></div><div id="hOut"><p class="form-note">Choose a student to see every check-in with time, batch and arrival.</p></div></section>
+    <section class="form-card wide" id="attRegister"><div class="sec-head"><h3>Attendance register</h3><button type="button" class="btn btn-outline btn-sm" id="rCsv" disabled>Export CSV</button></div>
+      <p class="form-note">Everyone's attendance for any period, by batch or program. Low attendance (under 50% of open days) is highlighted.</p>
+      <div class="filters"><label>From <input type="date" id="rFrom" value="${istDay().slice(0, 8)}01"></label><label>To <input type="date" id="rTo" value="${istDay()}" max="${istDay()}"></label>
+        <select id="rBatch" aria-label="Batch"><option value="">All batches</option>${BATCHES.map((b) => `<option>${esc(b)}</option>`).join("")}</select>
+        <select id="rProg" aria-label="Program"><option value="">All programs</option>${PROGRAMS.map((b) => `<option>${esc(b)}</option>`).join("")}</select>
+        <select id="rMeth" aria-label="How"><option value="">QR + manual</option><option value="qr">QR at the pool</option><option value="manual">Marked by staff</option></select>
+        <input type="search" id="rQ" placeholder="Name or Student ID" aria-label="Search register">
+        <button type="button" class="btn btn-solid btn-sm" id="rGo">Show register</button></div>
+      <div id="rOut"></div></section>`;
   qrCard();
   const load = async () => {
     const d = $("#attDay").value || istDay(); A.attDay = d;
@@ -2015,14 +2070,17 @@ async function tAttendance(p) {
   rosterList().then((ro) => {
     $("#hSel").innerHTML = `<option value="">Choose student</option>` + ro.slice().sort((a, b) => a.name.localeCompare(b.name)).map((r) => `<option value="${esc(r.id)}">${esc(r.name)} (${esc(r.studentId)})</option>`).join("");
   }).catch(() => {});
-  let hist = [];
+  let hist = [], histAll = [];
+  $$("#hFilters input, #hFilters select", p).forEach((el) => (el.onchange = () => $("#hSel").onchange()));
   $("#hSel").onchange = async () => {
     const id = $("#hSel").value, out = $("#hOut"); $("#hCsv").disabled = true; if (!id) { out.innerHTML = ""; return; }
     out.innerHTML = `<p class="form-note">Loading…</p>`;
     try {
-      hist = (await F.getDocs(F.query(F.collection(db, "attendance"), F.where("uid", "==", id)))).docs.map((d) => d.data()).sort((a, b) => b.day.localeCompare(a.day));
+      histAll = (await F.getDocs(F.query(F.collection(db, "attendance"), F.where("uid", "==", id)))).docs.map((d) => d.data()).sort((a, b) => b.day.localeCompare(a.day));
+      const fa = $("#hFrom").value, fb = $("#hTo").value, fm = $("#hMeth").value;
+      hist = histAll.filter((a) => (!fa || a.day >= fa) && (!fb || a.day <= fb) && (!fm || (fm === "qr" ? a.method === "qr" : a.method !== "qr")));
       const month = istDay().slice(0, 7), thisMonth = hist.filter((a) => a.day.startsWith(month)).length;
-      out.innerHTML = `<div class="streak-row"><div class="streak"><b>${hist.length}</b><span>sessions in total</span></div><div class="streak"><b>${thisMonth}</b><span>this month</span></div><div class="streak"><b>${hist[0] ? fmtDate(hist[0].day) : "—"}</b><span>last session</span></div></div>` + (hist.length ? attTable(hist, true) : `<p class="empty">No attendance yet.</p>`);
+      out.innerHTML = `<div class="streak-row"><div class="streak"><b>${hist.length}</b><span>${$("#hFrom").value || $("#hTo").value || $("#hMeth").value ? "matching the filters" : "sessions in total"}</span></div><div class="streak"><b>${thisMonth}</b><span>this month</span></div><div class="streak"><b>${hist[0] ? fmtDate(hist[0].day) : "—"}</b><span>last session</span></div></div>` + (hist.length ? attTable(hist, true) : `<p class="empty">No attendance yet.</p>`);
       $("#hCsv").disabled = !hist.length;
     } catch (e) { out.innerHTML = `<p class="callout bad">${esc(errText(e))}</p>`; }
   };
@@ -2040,8 +2098,28 @@ async function tAttendance(p) {
     const m = ($("#attDay").value || istDay()).slice(0, 7);
     const snap = await F.getDocs(F.query(F.collection(db, "attendance"), F.where("day", ">=", m + "-01"), F.where("day", "<=", m + "-31")));
     const rows = snap.docs.map((x) => x.data()).sort((a, b) => a.day.localeCompare(b.day) || String(a.name).localeCompare(b.name));
-    csv(`attendance-${m}.csv`, [["Date", "Time", "Student ID", "Name", "Program", "Batch", "Method"]].concat(rows.map((r) => [r.day, fmtTime(r.at), r.studentId, r.name, r.program, r.batch, r.method])));
+    csv(`attendance-${m}.csv`, [["Date", "Time", "Student ID", "Name", "Program", "Batch", "Method"]].concat(rows.map((r) => [fmtDate(r.day), fmtTime(r.at), r.studentId, r.name, r.program, r.batch, r.method])));
   };
+  let reg = [];
+  $("#rGo").onclick = (ev) => busy(ev.currentTarget, "Loading…", async () => {
+    const a = $("#rFrom").value, b = $("#rTo").value || istDay(), out = $("#rOut");
+    if (!a || a > b) { out.innerHTML = `<p class="callout warn">Choose a start date before the end date.</p>`; return; }
+    const [snap, ro] = await Promise.all([F.getDocs(F.query(F.collection(db, "attendance"), F.where("day", ">=", a), F.where("day", "<=", b))), A.role === "admin" ? students().then((l) => l.map((x) => ({ id: x.id, name: x.name, studentId: x.studentId, batch: x.batch, program: x.program, status: x.status }))) : all("roster").catch(() => [])]);
+    const meth = $("#rMeth").value, bt = $("#rBatch").value, pg = $("#rProg").value, q = $("#rQ").value.trim().toLowerCase();
+    const rows = snap.docs.map((d) => d.data()).filter((r) => !meth || (meth === "qr" ? r.method === "qr" : r.method !== "qr"));
+    const days = []; for (let d = a; d <= b; d = plusDays(d, 1)) days.push(d);
+    const openDays = Math.max(1, days.filter(isOpenDay).length);
+    const by = {}; rows.forEach((r) => { (by[r.uid] = by[r.uid] || []).push(r.day); });
+    const people = ro.filter((r) => r.status === "active" || by[r.id]).map((r) => ({ id: r.id, name: r.name, studentId: r.studentId, batch: r.batch, program: r.program, n: (by[r.id] || []).length, last: (by[r.id] || []).sort().pop() || "" }))
+      .filter((r) => (!bt || r.batch === bt) && (!pg || r.program === pg) && (!q || [r.name, r.studentId].some((v) => String(v || "").toLowerCase().includes(q))))
+      .sort((x, y) => String(x.name).localeCompare(y.name));
+    reg = people.map((r) => Object.assign(r, { pct: Math.round((r.n / openDays) * 100) }));
+    const total = reg.reduce((x, r) => x + r.n, 0), low = reg.filter((r) => r.pct < 50).length;
+    out.innerHTML = `<div class="streak-row"><div class="streak"><b>${reg.length}</b><span>students</span></div><div class="streak"><b>${total}</b><span>check-ins</span></div><div class="streak"><b>${openDays}</b><span>open days</span></div><div class="streak"><b>${low}</b><span>below 50%</span></div></div>`
+      + (reg.length ? `<div class="table-wrap"><table class="table reg-table"><thead><tr><th>#</th><th>Student</th><th>ID</th><th>Batch</th><th>Present</th><th>%</th><th>Last came</th></tr></thead><tbody>${reg.map((r, i) => `<tr class="${r.pct < 50 ? "low" : ""}"><td data-l="#">${i + 1}</td><td data-l="Student"><b>${esc(r.name)}</b></td><td data-l="ID">${esc(r.studentId || "—")}</td><td data-l="Batch">${esc(r.batch || "—")}</td><td data-l="Present">${r.n} / ${openDays}</td><td data-l="%"><span class="pct"><span style="width:${Math.min(100, r.pct)}%"></span></span> ${r.pct}%</td><td data-l="Last came">${r.last ? fmtDate(r.last) : "—"}</td></tr>`).join("")}</tbody></table></div>` : `<p class="empty">No students match these filters.</p>`);
+    $("#rCsv").disabled = !reg.length;
+  }).catch((e) => toast(errText(e), "error"));
+  $("#rCsv").onclick = () => csv(`attendance-register-${$("#rFrom").value}-to-${$("#rTo").value}.csv`, [["#", "Name", "Student ID", "Program", "Batch", "Present", "Percent", "Last came"]].concat(reg.map((r, i) => [i + 1, r.name, r.studentId, r.program, r.batch, r.n, r.pct + "%", r.last ? fmtDate(r.last) : ""])));
   load();
 }
 
@@ -2177,14 +2255,14 @@ async function tCertificates(p) {
 // ---------- trainers / staff
 async function tTrainers(p) {
   const list = (await all("staff")).sort((a, b) => String(a.name).localeCompare(b.name));
-  p.innerHTML = `<form class="form-card wide" id="staffForm" novalidate><h3>Add a trainer or administrator</h3><p class="form-note">They sign in with this Google account. Trainers can open the check-in QR, see attendance and post notices. Administrators can do everything.</p><div class="form-grid">
+  p.innerHTML = `<details class="form-card wide fold" id="staffFold"><summary class="fold-sum"><span class="fold-plus" aria-hidden="true">＋</span> Add new staff</summary><form id="staffForm" novalidate><h3>Add a trainer or administrator</h3><p class="form-note">They sign in with this Google account. Trainers can open the check-in QR, see attendance and post notices. Administrators can do everything.</p><div class="form-grid">
       <div class="field"><label for="t_email">Gmail address *</label><input id="t_email" type="email" autocomplete="off" placeholder="name@gmail.com"></div>
       <div class="field"><label for="t_name">Name *</label><input id="t_name" maxlength="60"></div>
       <div class="field"><label for="t_phone">Phone</label><input id="t_phone" type="tel" inputmode="numeric" maxlength="14"></div>
       <div class="field"><label for="t_spec">Speciality</label><input id="t_spec" maxlength="60" placeholder="e.g. Beginners, Competitive, Lifeguard"></div>
       <div class="field"><label for="t_role">Role</label><select id="t_role"><option value="trainer">Trainer</option><option value="admin">Administrator</option></select></div>
-    </div><div class="cta-row"><button class="btn btn-coral" type="submit">Add staff member</button></div></form>
-    <section class="form-card wide"><h3>Staff (${list.length})</h3><p class="form-note">To change someone's Gmail address, add them again with the new address and remove the old entry.</p>${list.map((t) => `<div class="mini-row" data-id="${esc(t.id)}"><span><b>${esc(t.name)}</b> ${badge(t.active ? "active" : "inactive")} <small>${esc(t.id)}${t.phone ? " · " + esc(t.phone) : ""}${t.speciality ? " · " + esc(t.speciality) : ""}</small></span>
+    </div><div class="cta-row"><button class="btn btn-coral" type="submit">Add staff member</button></div></form></details>
+    <section class="form-card wide"><h3>Staff (${list.length})</h3><p class="form-note">${plural(list.filter((t) => t.active).length, "active member")} · ${plural(list.filter((t) => t.role === "admin").length, "administrator")}. To change someone's Gmail address, add them again with the new address and remove the old entry.</p>${list.map((t, i) => `<div class="mini-row" data-id="${esc(t.id)}"><span><span class="sl">${i + 1}</span><b>${esc(t.name)}</b> ${badge(t.active ? "active" : "inactive")} <small>${esc(t.id)}${t.phone ? " · " + esc(t.phone) : ""}${t.speciality ? " · " + esc(t.speciality) : ""}</small></span>
       <span class="row-actions"><select data-role aria-label="Role"${t.id === user.email.toLowerCase() ? " disabled" : ""}><option value="trainer"${t.role === "trainer" ? " selected" : ""}>Trainer</option><option value="admin"${t.role === "admin" ? " selected" : ""}>Administrator</option></select>
       <button type="button" class="btn btn-outline btn-sm" data-edit>Edit</button>${t.id === user.email.toLowerCase() ? `<small>You</small>` : `<button type="button" class="btn btn-outline btn-sm" data-act>${t.active ? "Deactivate" : "Activate"}</button><button type="button" class="btn btn-outline btn-sm danger" data-del>Remove</button>`}</span></div>`).join("")}</section>`;
   $("#staffForm").addEventListener("submit", async (ev) => {
@@ -2270,7 +2348,7 @@ async function openMagPdf(item, win) {
 
 async function tMagazine(p) {
   const list = await magList();
-  p.innerHTML = `<form class="form-card wide" id="magForm" novalidate><h3>Upload to the Magazine</h3>
+  p.innerHTML = `<details class="form-card wide fold" id="magFold"><summary class="fold-sum"><span class="fold-plus" aria-hidden="true">＋</span> Upload to the Magazine</summary><form id="magForm" novalidate>
       <p class="form-note">Photos (JPG/PNG) are resized automatically. PDFs up to 10 MB. Only upload photos of children with their parents' permission.</p>
       <div class="form-grid">
         <div class="field"><label for="g_title">Title / caption *</label><input id="g_title" maxlength="120" placeholder="e.g. Annual competition 2026"></div>
@@ -2278,7 +2356,7 @@ async function tMagazine(p) {
         <div class="field full"><label for="g_files">Photos or PDF *</label><input id="g_files" type="file" accept="image/*,application/pdf" multiple></div>
       </div>
       <p class="form-note" id="g_prog" aria-live="polite"></p>
-      <div class="cta-row"><button class="btn btn-coral" type="submit">Upload</button><a class="btn btn-outline" href="magazine.html" target="_blank">View Magazine</a></div></form>
+      <div class="cta-row"><button class="btn btn-coral" type="submit">Upload</button><a class="btn btn-outline" href="magazine.html" target="_blank">View Magazine</a></div></form></details>
     <section class="form-card wide"><h3>Published (${list.length})</h3><div class="mag-admin">${list.map((m) => `<div class="mag-a-item" data-id="${esc(m.id)}">
       ${m.type === "pdf" ? `<span class="mag-pdf-ico" aria-hidden="true">PDF</span>` : `<img src="${safePhoto(m.thumb)}" alt="">`}
       <span><b>${esc(m.title)}</b><small>${esc(m.category)} · ${fmtDate(m.createdAt)}${m.type === "pdf" ? " · " + (m.size / 1048576).toFixed(1) + " MB" : ""}</small></span>
@@ -2377,11 +2455,11 @@ async function magazinePage(dbOrNull) {
 async function tNotices(p) {
   const s = await F.getDocs(F.query(F.collection(db, "notices"), F.orderBy("createdAt", "desc"), F.limit(50)));
   const list = s.docs.map((d) => Object.assign({ id: d.id }, d.data()));
-  p.innerHTML = `<form class="form-card wide" id="noticeForm" novalidate><h3>Post a notice</h3><div class="form-grid">
+  p.innerHTML = `<details class="form-card wide fold" id="noticeFold"><summary class="fold-sum"><span class="fold-plus" aria-hidden="true">＋</span> Post a notice</summary><form id="noticeForm" novalidate><div class="form-grid">
       <div class="field full"><label for="n_title">Title *</label><input id="n_title" maxlength="120"></div>
       <div class="field full"><label for="n_text">Message *</label><textarea id="n_text" rows="4" maxlength="2000"></textarea></div>
       <div class="field full check"><label><input type="checkbox" id="n_imp"> Mark as important</label></div></div>
-      <div class="cta-row"><button class="btn btn-coral" type="submit">Post notice</button><a class="btn btn-outline" href="notices.html" target="_blank">View Notice Board</a></div></form>
+      <div class="cta-row"><button class="btn btn-coral" type="submit">Post notice</button><a class="btn btn-outline" href="notices.html" target="_blank">View Notice Board</a></div></form></details>
     <section class="form-card wide"><h3>Posted notices</h3>${list.map((n) => `<div class="mini-row${n.important ? " notice-mini imp" : ""}" data-id="${n.id}"><span><b>${esc(n.title)}</b><small>${fmtDate(n.createdAt)}${n.by ? " · " + esc(n.by) : ""}</small><small class="clip">${esc(n.text)}</small></span><button type="button" class="btn btn-outline btn-sm danger" data-del>Delete</button></div>`).join("") || `<p class="empty">No notices yet.</p>`}</section>`;
   $("#noticeForm").addEventListener("submit", async (ev) => {
     ev.preventDefault(); const f = ev.target; formError(f, "");
@@ -2413,17 +2491,18 @@ async function settingsBoard(box, fees) {
     tile("session", "📅", "Session", ss ? (sessionOpen(ss) ? `${esc(ss.name)} · ${days} days left` : `${esc(ss.name)} closed`) : "None open", ss && sessionOpen(ss) ? (days < 0 ? "warn" : "ok") : "warn"),
     tile("admissions", "📝", "Admissions", A.portal.admissionsOpen ? "Open" : "Closed", A.portal.admissionsOpen ? "ok" : "muted"),
     tile("attendance", "📍", "QR check-in", A.portal.checkinOpen ? "On" : "Off", A.portal.checkinOpen ? "ok" : "muted"),
-    tile("payments", "💳", "Fees", fees && fees.admission ? `₹${fees.admission} / ₹${fees.monthly || "—"}` : "Not set", fees && fees.admission ? "ok" : "warn"),
+    tile("payments", "💳", "Fees", fees && fees.admission ? `₹${Number(fees.admission).toLocaleString("en-IN")}${A.portal.monthlySub ? ` · ₹${fees.monthly || "—"}/month` : " · no monthly"}` : "Not set", fees && fees.admission ? "ok" : "warn"),
+    tile("autopilot", "✨", "AI insights", ap.status && ap.status.ai && ap.status.ai.text ? "On" : ap.cfg && ap.cfg.ai === false ? "Off" : "Not connected", ap.status && ap.status.ai && ap.status.ai.text ? "ok" : "muted"),
     tile("notifications", "🔔", "Phone alerts", pushConfigured() ? "Ready" : "Not set up", pushConfigured() ? "ok" : "warn"),
   ].join("");
-  $$("[data-jump]", box).forEach((a) => (a.onclick = (e) => { e.preventDefault(); const t = $(a.getAttribute("href")); if (t) { t.classList.remove("collapsed"); t.scrollIntoView({ behavior: "smooth", block: "start" }); } }));
+  $$("[data-jump]", box).forEach((a) => (a.onclick = (e) => { e.preventDefault(); const t = $(a.getAttribute("href")); if (t) { if (t.classList.contains("collapsed")) { const tb = t.querySelector(".sec-toggle"); if (tb) tb.click(); else t.classList.remove("collapsed"); } t.scrollIntoView({ behavior: "smooth", block: "start" }); } }));
 }
 function wireSettingsUX(p) {
-  let closed = {};
-  try { closed = JSON.parse(localStorage.getItem("dsf_set_closed") || "{}"); } catch (e) { /* ignore */ }
-  if (!("set-activity-log" in closed)) closed["set-activity-log"] = false;
-  if (!("set-start-fresh" in closed)) closed["set-start-fresh"] = true;
-  const save = () => { try { localStorage.setItem("dsf_set_closed", JSON.stringify(closed)); } catch (e) { /* ignore */ } };
+  // folded by default; only the sections someone opened stay open next time
+  let open = {};
+  try { open = JSON.parse(localStorage.getItem("dsf_set_open") || "{}"); } catch (e) { /* ignore */ }
+  const closed = new Proxy({}, { get: (_, id) => open[id] !== true, set: (_, id, v) => { if (v) delete open[id]; else open[id] = true; return true; } });
+  const save = () => { try { localStorage.setItem("dsf_set_open", JSON.stringify(open)); } catch (e) { /* ignore */ } };
   const setup = (sec) => {
     if (sec.dataset.ux) return;
     const head = Array.from(sec.children).find((c) => c.matches("h3, .sec-head")); if (!head) return;
@@ -2431,6 +2510,7 @@ function wireSettingsUX(p) {
     const b = document.createElement("button"); b.type = "button"; b.className = "sec-toggle";
     const sync = () => { const c = sec.classList.contains("collapsed"); b.textContent = c ? "Show" : "Hide"; b.setAttribute("aria-expanded", String(!c)); };
     b.onclick = () => { sec.classList.toggle("collapsed"); closed[sec.id] = sec.classList.contains("collapsed"); save(); sync(); };
+    sec._sync = sync;
     head.appendChild(b);
     if (closed[sec.id]) sec.classList.add("collapsed");
     sync();
@@ -2439,9 +2519,15 @@ function wireSettingsUX(p) {
   all().forEach(setup);
   // sections that render later (Autopilot, Session, Website, Notifications)
   new MutationObserver(() => all().forEach(setup)).observe(p, { childList: true, subtree: true });
+  const allBtn = $("#setAll");
+  if (allBtn) allBtn.onclick = () => {
+    const anyClosed = all().some((x) => x.classList.contains("collapsed"));
+    all().forEach((x) => { x.classList.toggle("collapsed", !anyClosed); closed[x.id] = !anyClosed; if (x._sync) x._sync(); });
+    save(); allBtn.textContent = anyClosed ? "Hide all" : "Show all";
+  };
   $("#setQ").oninput = () => {
     const q = $("#setQ").value.trim().toLowerCase();
-    all().forEach((sec) => { const hit = !q || sec.textContent.toLowerCase().includes(q); sec.hidden = !hit; if (q && hit) sec.classList.remove("collapsed"); });
+    all().forEach((sec) => { const hit = !q || sec.textContent.toLowerCase().includes(q); sec.hidden = !hit; if (q && hit) { sec.classList.remove("collapsed"); if (sec._sync) sec._sync(); } });
   };
 }
 
@@ -2477,19 +2563,27 @@ async function pushSection(box) {
   box.innerHTML = `<h3>Phone notifications</h3>
     <p class="form-note">Messages, meeting calls and Autopilot reminders can pop up on students', parents' and staff phones, even when the website is closed. New messages go out within about 15 minutes.</p>
     <p>${pushConfigured() ? `<span class="badge ok">Ready</span> ${devices} device${devices === 1 ? "" : "s"} signed up` : `<span class="badge warn">Not set up yet</span>`}</p>
-    ${pushConfigured() ? pushButton() : `<details class="ap-setup" open><summary><b>Set up (one time, 2 minutes)</b></summary><ol class="steps">
+    ${pushConfigured() ? pushButton() + `<div class="cta-row"><button type="button" class="btn btn-outline btn-sm" id="pushTest">Send me a test notification</button></div>
+      <p class="form-note">The phone alert arrives with the next delivery run — usually within 15 minutes, sometimes up to an hour when GitHub is busy. The 🔔 bell inside the portal shows messages immediately.</p>` : `<details class="ap-setup" open><summary><b>Set up (one time, 2 minutes)</b></summary><ol class="steps">
       ${FBC.appId && FBC.messagingSenderId ? "" : `<li>Firebase console → ⚙ Project settings → <i>Your apps</i> → Web app → copy <b>appId</b> and <b>messagingSenderId</b> into the <code>firebase: { … }</code> part of <code>config.js</code>.</li>`}
       <li>Firebase console → ⚙ Project settings → <b>Cloud Messaging</b> → <i>Web Push certificates</i> → <b>Generate key pair</b>.</li>
       <li>Copy the key and add it to <code>config.js</code> as <code>vapidKey: "…"</code>, then upload <code>config.js</code> again.</li>
       <li>Autopilot must be connected (it sends the notifications).</li>
       <li>Ask students to tap <b>Get notifications on this phone</b> in their portal. On iPhone they first add the site to the Home Screen.</li></ol></details>`}`;
   wirePushButtons();
+  const pt = $("#pushTest", box);
+  if (pt) pt.onclick = () => busy(pt, "Sending…", async () => {
+    await F.addDoc(F.collection(db, "messages"), { kind: "message", audience: "student", uid: user.uid, title: "Test notification", body: "If you can see this on your phone, notifications work. 🎉 — Dreamer Swimming Foundation", by: (user.email || "").toLowerCase(), at: F.serverTimestamp() });
+    logAct("Sent a test notification", user.email || "");
+    toast("Test queued. It will pop up on your phone with the next delivery run.");
+  }).catch((e) => toast(errText(e), "error"));
 }
 
 // ---------- Settings → Autopilot (daily automatic maintenance, runs free on GitHub)
 const AP_DEFAULTS = { enabled: true, expireMembers: true, closeSession: true, graceDays: 7, feeReminders: true, feeDay: 5, renewalReminders: true,
   meetingReminders: true, birthdayWishes: true, cleanHolidays: true, deleteProofs: true, proofDays: 30, cleanMessages: true, email: true, dailySummary: true,
-  dataHealth: true, autoFix: true, sealLog: true, absenceAlerts: true, absenceDays: 10, staleApplications: true, weeklyReport: true, monthlyReport: true, push: true };
+  dataHealth: true, autoFix: true, sealLog: true, absenceAlerts: true, absenceDays: 10, staleApplications: true, weeklyReport: true, monthlyReport: true, push: true,
+  ai: true, aiLanguage: "both", trendAlerts: true };
 async function getAutopilot() {
   const [cfg, st] = await Promise.all([F.getDoc(F.doc(db, "settings", "autopilot")).catch(() => null), F.getDoc(F.doc(db, "autopilot", "status")).catch(() => null)]);
   return { cfg: Object.assign({}, AP_DEFAULTS, cfg && cfg.exists() ? cfg.data() : {}), status: st && st.exists() ? st.data() : null };
@@ -2523,6 +2617,8 @@ async function autopilotSection(box) {
         ${sw("staleApplications", "Follow up unfinished admissions", "Applicants who haven't paid the admission fee after a week get one reminder; after 60 days admins are told.")}
         ${sw("weeklyReport", "Weekly report (Mondays)", "Check-ins, new students and fees received last week, for admins.")}
         ${sw("monthlyReport", "Monthly accounts (1st of the month)", "Receipts, bill-number range, fee-head totals and cancelled receipts — ready for the auditor.")}
+        ${sw("trendAlerts", "Spot unusual trends", "Warns when attendance or fee collection drops sharply compared with the week or month before.")}
+        ${sw("ai", "✨ AI insights (Google Gemini)", `A short daily analysis and suggestions for the office, from totals only — no names or phone numbers leave the system. ${status && status.ai && status.ai.text ? `<b class="ok-t">Connected</b>` : `Needs the free <code>GEMINI_API_KEY</code> secret (see setup below).`}`, `<span class="inline-num">Language <select id="ap_lang"><option value="both"${cfg.aiLanguage === "both" ? " selected" : ""}>English + বাংলা</option><option value="en"${cfg.aiLanguage === "en" ? " selected" : ""}>English</option><option value="bn"${cfg.aiLanguage === "bn" ? " selected" : ""}>বাংলা</option></select></span>`)}
         ${sw("push", "Phone notifications", "Every reminder, notice and meeting also pops up on phones that turned on notifications (checked every 15 minutes).")}
         ${sw("dailySummary", "Daily summary for admins", "New applications, payments to check and yesterday's attendance, in the Activity log and by email.")}
         ${sw("email", "Also send emails", "Needs the email step in the setup guide. Students get reminders at their Google email.")}
@@ -2534,11 +2630,16 @@ async function autopilotSection(box) {
       <li>GitHub → your repository → <b>Settings → Secrets and variables → Actions → New repository secret</b>. Name: <code>FIREBASE_SERVICE_ACCOUNT</code>. Value: paste the whole .json file. Save.</li>
       <li>GitHub → <b>Actions</b> tab → <b>Autopilot</b> → <b>Run workflow</b>. After a minute this box shows <b>Working</b>.</li>
       <li>Optional email: add two more secrets, <code>SMTP_USER</code> (a Gmail address) and <code>SMTP_PASS</code> (a Gmail <i>app password</i>).</li></ol>
-      <p class="form-note">The README in the repository has the same steps with pictures of where to click.</p></details>`}`;
+      <p class="form-note">The README in the repository has the same steps with pictures of where to click.</p></details>`}
+    ${status && !(status.ai && status.ai.text) ? `<details class="ap-setup"><summary><b>Turn on ✨ AI insights (free, 3 minutes)</b></summary><ol class="steps">
+      <li>Open <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio → API keys</a> with the office Google account and tap <b>Create API key</b>.</li>
+      <li>GitHub → repository → <b>Settings → Secrets and variables → Actions → New repository secret</b>. Name: <code>GEMINI_API_KEY</code>. Value: the key. Save.</li>
+      <li>Next morning's run (or <b>Actions → Autopilot → Run workflow</b>) adds the AI insights card to the Overview.</li></ol>
+      <p class="form-note">Only totals are sent (counts, amounts, trends) — never names, phone numbers, photos or documents. On the free tier Google may use requests to improve its products, which is why nothing personal is included.</p></details>` : ""}`;
   $("#apForm").addEventListener("submit", async (ev) => {
     ev.preventDefault(); const f = ev.target; formError(f, "");
     const d = {}; $$("[data-ap]", f).forEach((c) => (d[c.dataset.ap] = c.checked));
-    d.graceDays = Math.round(+$("#ap_grace").value); d.feeDay = Math.round(+$("#ap_feeday").value); d.proofDays = Math.round(+$("#ap_proofdays").value); d.absenceDays = Math.round(+$("#ap_absent").value);
+    d.graceDays = Math.round(+$("#ap_grace").value); d.feeDay = Math.round(+$("#ap_feeday").value); d.proofDays = Math.round(+$("#ap_proofdays").value); d.absenceDays = Math.round(+$("#ap_absent").value); d.aiLanguage = $("#ap_lang").value;
     if (!(d.absenceDays >= 3 && d.absenceDays <= 60)) return formError(f, "Absence days must be 3 to 60.");
     if (!(d.graceDays >= 0 && d.graceDays <= 60)) return formError(f, "Grace days must be 0 to 60.");
     if (!(d.feeDay >= 1 && d.feeDay <= 28)) return formError(f, "Reminder day must be 1 to 28.");
@@ -2579,8 +2680,27 @@ async function sessionSection(box, settingsPanel) {
         <label class="keep full"><input type="checkbox" id="so_adm" checked> Open admissions</label>
         <label class="keep full"><input type="checkbox" id="so_cin" checked> Allow QR check-in</label>
         <div class="cta-row full"><button class="btn btn-coral btn-sm" type="submit">Open session</button></div></form></details>`}
+    ${past.length || (ss && !open) ? `<details class="sess-act"><summary class="btn btn-outline btn-sm danger">Clear past session history…</summary><form id="sessClear" class="form-grid" novalidate>
+        <p class="form-note full">Removes ${plural(past.length + (ss && !open ? 1 : 0), "closed session")} from this list${ss && !open ? `, and ${esc(ss.name)} stops showing on the website and Overview` : ""}. Students, payments and attendance are not touched. This is written in the Activity log.</p>
+        <div class="cta-row full"><button class="btn btn-outline btn-sm danger" type="submit">Clear past sessions</button></div></form></details>` : ""}
     ${past.length ? `<h4 class="mini-h">Past sessions</h4><div class="table-wrap"><table class="table"><thead><tr><th>Session</th><th>Dates</th><th>Months</th><th>Students at close</th></tr></thead><tbody>${past.map((x) => `<tr><td>${esc(x.name)}</td><td>${fmtDate(x.start)} – ${fmtDate(x.end)}</td><td>${esc(x.months)}</td><td>${esc(x.students ?? "—")}</td></tr>`).join("")}</tbody></table></div>` : ""}`;
   const reload = async () => { await sessionSection(box, settingsPanel); const ad = $("#p_open"); if (ad) ad.checked = A.portal.admissionsOpen; const ci = $("#p_cin"); if (ci) ci.checked = A.portal.checkinOpen; };
+  const sClr = $("#sessClear", box);
+  if (sClr) sClr.addEventListener("submit", async (ev) => {
+    ev.preventDefault(); formError(sClr, "");
+    const gone = past.filter((x) => x.status === "closed").concat(ss && !open ? [ss] : []);
+    try {
+      await busy(sClr.querySelector("[type=submit]"), "Clearing…", async () => {
+        const b = F.writeBatch(db);
+        gone.forEach((x) => b.delete(F.doc(db, "sessions", x.id)));
+        if (ss && !open) b.set(F.doc(db, "settings", "portal"), { sessionId: "" }, { merge: true });
+        await b.commit();
+        if (ss && !open) { A.portal.sessionId = ""; A.session = null; await publishSite(); }
+      });
+      logAct("Cleared past sessions", gone.map((x) => x.name).join(", ").slice(0, 200), `${gone.length} session(s)`);
+      toast(`${plural(gone.length, "past session")} cleared.`); reload();
+    } catch (e) { formError(sClr, errText(e)); }
+  });
   const so = $("#sessOpen", box);
   if (so) {
     const sync = () => { const st0 = $("#so_start").value; $("#so_end").textContent = st0 ? `Runs ${fmtDate(st0)} – ${fmtDate(sessionEnd(st0, +$("#so_m").value))}` : ""; };
@@ -2749,7 +2869,7 @@ async function tMessages(p) {
 }
 function waText(m) {
   const k = MSG_KINDS[m.kind] || "Message", head = m.title.toLowerCase().startsWith(k.toLowerCase()) ? m.title : `${k}: ${m.title}`;
-  return `*${head}*` + (isMeeting(m) ? `\n📅 ${new Date(m.meetDate + "T12:00:00Z").toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" })}, ${fmt12(m.meetTime)}${m.place ? "\n📍 " + m.place : ""}${m.link ? "\n🔗 " + m.link : ""}` : "")
+  return `*${head}*` + (isMeeting(m) ? `\n📅 ${fmtDay(m.meetDate)}, ${fmt12(m.meetTime)}${m.place ? "\n📍 " + m.place : ""}${m.link ? "\n🔗 " + m.link : ""}` : "")
     + (m.body ? "\n\n" + m.body : "") + `\n\nPlease reply in the Dreamer Student portal (🔔).\n— Dreamer Swimming Foundation`;
 }
 async function shareBox(m) {
@@ -2788,7 +2908,7 @@ async function tSettings(p) {
   A.portal = pt;
   const chk = (id, on, label, hint) => `<label class="switch"><input type="checkbox" id="${id}" ${on ? "checked" : ""}><span class="sw" aria-hidden="true"></span><span><b>${label}</b>${hint ? `<small>${hint}</small>` : ""}</span></label>`;
   p.innerHTML = `<div class="set-board" id="setBoard"></div>
-    <div class="set-search"><input type="search" id="setQ" placeholder="Search settings — e.g. UPI, holiday, reminder, QR" aria-label="Search settings"></div>
+    <div class="set-search"><input type="search" id="setQ" placeholder="Search settings — e.g. UPI, holiday, reminder, QR" aria-label="Search settings"><button type="button" class="btn btn-outline btn-sm" id="setAll">Show all</button></div>
     <div class="settings-nav" role="navigation" aria-label="Settings sections">${["Autopilot", "Notifications", "Session", "Admissions", "Payments", "Attendance", "Website", "Security", "Backup", "Activity log", "Start fresh", "About"].map((t) => `<a href="#set-${t.toLowerCase().replace(/\s+/g, "-")}" data-jump>${t}</a>`).join("")}</div>
     <section class="form-card wide" id="set-autopilot"><p class="form-note">Loading Autopilot…</p></section>
     <section class="form-card wide" id="set-notifications"></section>
@@ -2799,7 +2919,8 @@ async function tSettings(p) {
       <div class="form-grid"><div class="field"><label for="p_valid">Membership valid for (months)</label><input id="p_valid" type="number" min="1" max="24" value="${esc(pt.validityMonths)}"><p class="form-note">Default “valid till” date when you approve an admission.</p></div></div>
       ${chk("p_proof", pt.autoDeleteProof, "Delete age proof automatically after approval", "Recommended for privacy. The form keeps only the document type.")}
       <div class="cta-row"><button class="btn btn-coral" type="submit">Save admissions</button></div></form>
-    <form class="form-card wide" id="set-payments" novalidate><h3>Payments</h3><div class="form-grid">
+    <form class="form-card wide" id="set-payments" novalidate><h3>Payments</h3>
+      ${chk("p_sub", pt.monthlySub === true, "Collect a monthly subscription", "Off by default. When on, the Overview lists students who haven't paid this month and Autopilot can send reminders.")}<div class="form-grid">
       <div class="field"><label for="s_adm">Admission Fees (₹)</label><input id="s_adm" type="number" min="0" step="1" value="${esc(fees.admission || "")}"></div>
       <div class="field"><label for="s_mon">Subscription, per month (₹)</label><input id="s_mon" type="number" min="0" step="1" value="${esc(fees.monthly || "")}"></div>
       <div class="field"><label for="p_upi">UPI ID</label><input id="p_upi" maxlength="60" autocomplete="off" value="${esc(pt.upiId || CFG.upiId || "")}" placeholder="name@okhdfcbank"></div>
@@ -2846,7 +2967,7 @@ async function tSettings(p) {
   sessionSection($("#set-session"), p);
   websiteSection($("#set-website"));
   $("#bkGo").onclick = (ev) => busy(ev.currentTarget, "Preparing…", () => backup($("#bkPhotos").checked, $("#bkOut"))).catch((e) => toast(errText(e), "error"));
-  $$("[data-jump]", p).forEach((a) => (a.onclick = (e) => { e.preventDefault(); const t = $(a.getAttribute("href")); if (t) t.scrollIntoView({ behavior: "smooth", block: "start" }); }));
+  $$("[data-jump]", p).forEach((a) => (a.onclick = (e) => { e.preventDefault(); const t = $(a.getAttribute("href")); if (t) { if (t.classList.contains("collapsed")) { const tb = t.querySelector(".sec-toggle"); if (tb) tb.click(); else t.classList.remove("collapsed"); } t.scrollIntoView({ behavior: "smooth", block: "start" }); } }));
   const savePortal = async (f, data, msg) => {
     formError(f, "");
     try {
@@ -2871,11 +2992,11 @@ async function tSettings(p) {
       await busy(f.querySelector("[type=submit]"), "Saving…", async () => {
         const b = F.writeBatch(db);
         b.set(F.doc(db, "settings", "fees"), { admission: n($("#s_adm").value), monthly: n($("#s_mon").value) });
-        b.set(F.doc(db, "settings", "portal"), { upiId: upi, upiName }, { merge: true });
-        if (bill !== (cnt.bill || 0) + 1) b.set(F.doc(db, "meta", "counters"), { bill: bill - 1 }, { merge: true });
+        b.set(F.doc(db, "settings", "portal"), { upiId: upi, upiName, monthlySub: $("#p_sub").checked }, { merge: true });
+        if (typeof cnt.bill !== "number" || bill !== cnt.bill + 1) b.set(F.doc(db, "meta", "counters"), { bill: bill - 1 }, { merge: true });
         await b.commit();
       });
-      Object.assign(A.portal, { upiId: upi, upiName }); applyPortal(A.portal); cnt.bill = bill - 1;
+      Object.assign(A.portal, { upiId: upi, upiName, monthlySub: $("#p_sub").checked }); applyPortal(A.portal); cnt.bill = bill - 1;
       logAct("Changed settings", "Payments", `fees ${$("#s_adm").value}/${$("#s_mon").value}, UPI ${upi || "-"}, next bill ${bill}`); toast("Payments saved.");
     } catch (e) { formError(f, errText(e)); }
   });
