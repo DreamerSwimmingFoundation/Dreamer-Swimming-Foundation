@@ -18,7 +18,7 @@ const set = (p, d) => db.doc(p).set(d);
 const base = { program: "Novice Training", batch: "Morning 6:00 AM", phone: "9830012345", approvedAt: Timestamp.fromDate(new Date(NOW.getTime() - 40 * 86400000)) };
 await set("settings/autopilot", { enabled: true, expireMembers: true, closeSession: true, graceDays: 7, feeReminders: true, feeDay: 5, renewalReminders: true, meetingReminders: true,
   birthdayWishes: true, cleanHolidays: true, deleteProofs: true, proofDays: 30, cleanMessages: true, email: false, dailySummary: true });
-await set("settings/portal", { sessionId: "S2026-09", admissionsOpen: true, checkinOpen: true });
+await set("settings/portal", { sessionId: "S2026-09", admissionsOpen: true, checkinOpen: true, monthlySub: true });
 await set("settings/fees", { admission: 1500, monthly: 800 });
 await set("sessions/S2026-09", { name: "Session 2026", start: "2026-09-01", months: 6, end: "2027-02-20", status: "open" });
 await set("public/site", { sessionOpen: true, holidays: ["2027-01-26 Republic Day", add(3) + " Holi"], holidayDates: ["2027-01-26", add(3)] });
@@ -36,7 +36,7 @@ await set("messages/old", { kind: "message", audience: "students", title: "Very 
 await set("messages/old/rsvp/due", { answer: "yes" });
 await set("staff/admin@gmail.com", { name: "Raja", role: "admin", active: true });
 
-const run = () => execFileSync("node", ["autopilot/run.mjs"], { env: Object.assign({}, process.env, { AUTOPILOT_NOW: NOW.toISOString() }), encoding: "utf8" });
+const run = (extra = {}) => execFileSync("node", ["autopilot/run.mjs"], { env: Object.assign({}, process.env, { AUTOPILOT_NOW: NOW.toISOString() }, extra), encoding: "utf8" });
 let log1 = "", log2 = "";
 try { log1 = run(); t("Autopilot runs without problems", true); } catch (e) { t("Autopilot runs without problems", false, (e.stdout || "") + (e.stderr || "")); }
 const g = async (p) => (await db.doc(p).get()).data() || {};
@@ -64,13 +64,15 @@ t("status written for the admin", st.ok === true && st.today === TODAY && st.act
 t("daily summary counts", st.summary && st.summary.applications === 1 && st.summary.paymentsToCheck === 1, JSON.stringify(st.summary));
 t("run recorded in the activity log", !(await db.collection("audit").where("by", "==", "autopilot").get()).empty);
 
-try { log2 = run(); } catch (e) { log2 = String(e.stdout || e); }
+let log0 = ""; try { log0 = run(); } catch (e) { log0 = String(e.stdout || e); }
+t("a second scheduled run the same day does nothing", /already ran today/.test(log0), log0);
+try { log2 = run({ AUTOPILOT_FORCE: "1" }); } catch (e) { log2 = String(e.stdout || e); }
 const count = (await db.collection("messages").get()).docs.filter((d) => d.id.startsWith("auto_")).length;
 t("running again sends nothing twice", count === 7 && !/reminder\(s\)/.test(log2), `${count} auto messages; second run: ${log2}`);
 
 await db.doc("settings/autopilot").set({ enabled: false }, { merge: true });
 await set("students/expired2", Object.assign({ name: "X", status: "active", validTill: add(-3) }, base));
-run();
+run({ AUTOPILOT_FORCE: "1" });
 t("switched off = does nothing", (await g("students/expired2")).status === "active");
 
 // ---------- scenario 2: Monday 1 March 2027 — data health, seals, follow-ups, reports, push
@@ -102,9 +104,16 @@ await set(`audit_seals/${d2(-2)}`, { day: d2(-2), count: 3, hash: "0".repeat(64)
 await set("pushTokens/t_admin", { token: "tokA", uid: "adminuid", email: "admin@gmail.com" });
 await set("pushTokens/t_ok", { token: "tokS", uid: "s_ok", email: "s_ok@x.com" });
 await set("messages/n1", { kind: "message", audience: "students", title: "Pool closed Friday", by: "admin@gmail.com", at: ago(0.05) });
+// a stand-in for the Gemini API that records exactly what Autopilot sends
+const { createServer } = await import("node:http");
+let aiReq = "";
+const gem = createServer((req, res) => { let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => { aiReq = req.url + "\n" + JSON.stringify(req.headers) + "\n" + b; res.setHeader("Content-Type", "application/json"); res.end(JSON.stringify({ modelVersion: "gemini-test", candidates: [{ content: { parts: [{ text: "- Morning 6:00 AM is the busiest batch.\n- Verify the waiting payment today." }] } }] })); }); });
+await new Promise((r) => gem.listen(8099, "127.0.0.1", r));
 let log3 = "";
-const run2 = (args = []) => execFileSync("node", ["autopilot/run.mjs", ...args], { env: Object.assign({}, process.env, { AUTOPILOT_NOW: N2.toISOString() }), encoding: "utf8" });
-try { log3 = run2(); t("advanced Autopilot runs without problems", true); } catch (e) { t("advanced Autopilot runs without problems", false, (e.stdout || "") + (e.stderr || "")); }
+// asynchronous, so the stand-in AI server in this process can answer while Autopilot runs
+const { execFile } = await import("node:child_process"), { promisify } = await import("node:util");
+const run2 = async (args = []) => { try { return (await promisify(execFile)("node", ["autopilot/run.mjs", ...args], { env: Object.assign({}, process.env, { AUTOPILOT_NOW: N2.toISOString(), GEMINI_API_KEY: "test-key", GEMINI_ENDPOINT: "http://127.0.0.1:8099" }), encoding: "utf8" })).stdout; } catch (e) { e.stdout = e.stdout || ""; throw e; } };
+try { log3 = await run2(); t("advanced Autopilot runs without problems", true); } catch (e) { t("advanced Autopilot runs without problems", false, (e.stdout || "") + (e.stderr || "")); }
 const s2 = await g("autopilot/status"), H = (s2.health || []).map((h) => h.level + ": " + h.text).join("\n");
 t("finds a gap in bill numbers", /Gap in bill numbers: 3 missing/.test(H), H);
 t("finds a duplicate Student ID", /DSF-2027-0001 is used by 2 students/.test(H), H);
@@ -130,11 +139,17 @@ const n1 = await g("messages/n1");
 t("phone notification goes to the right devices", n1.pushed === true && n1.pushCount === 1, JSON.stringify(n1));
 t("admin reports reach the admin's phone", wk && wk.pushCount === 1, JSON.stringify(wk));
 await set("messages/n2", { kind: "message", audience: "everyone", title: "Holiday tomorrow", by: "admin@gmail.com", at: Timestamp.fromDate(N2) });
-try { run2(["--notify"]); } catch (e) { t("15-minute notify run", false, String(e.stdout || e)); }
+try { await run2(["--notify"]); } catch (e) { t("15-minute notify run", false, String(e.stdout || e)); }
 const n2 = await g("messages/n2");
 t("15-minute run sends new messages to everyone", n2.pushed === true && n2.pushCount === 2, JSON.stringify(n2));
 t("15-minute run doesn't resend old ones", (await g("messages/n1")).pushCount === 1);
-results.splice(results.length, 0);
+t("✨ AI insights saved for the Overview", s2.ai && /busiest batch/.test(s2.ai.text) && s2.ai.model === "gemini-test", JSON.stringify(s2.ai));
+t("AI request uses the key header and the flash model", /gemini-flash-latest:generateContent/.test(aiReq) && /"x-goog-api-key":"test-key"/.test(aiReq), aiReq.slice(0, 300));
+t("PRIVACY: no names, emails or IDs are sent to the AI", aiReq.length > 200 && !/OK ONE|AWAY TWO|STALE FIVE|@x\.com|DSF-2027|s_ok|admin@gmail/.test(aiReq), aiReq.slice(0, 600));
+t("AI insights go into the admins' daily summary", /AI insights/.test((msgs.find((m) => m.id === `auto_summary_${d2(0)}`) || {}).body || ""));
+t("no subscription reminders while monthly subscription is off", !msgs.some((m) => m.kind === "fee"));
+t("trends are recorded", Array.isArray(s2.trends));
+gem.close();
 log1 += "\n--- advanced run ---\n" + log3;
 
 const fails = results.filter((r) => r[0] === "FAIL");

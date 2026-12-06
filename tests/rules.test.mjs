@@ -213,6 +213,16 @@ await t("admin can see registered devices", () => assertSucceeds(getDoc(doc(ADM(
 await t("Autopilot settings accept the new switches", () => assertSucceeds(setDoc(doc(ADM(), "settings/autopilot"), { enabled: true, dataHealth: true, autoFix: true, sealLog: true, absenceAlerts: true, absenceDays: 10, staleApplications: true, weeklyReport: true, monthlyReport: true, push: true })));
 await t("absence days must be sensible", () => assertFails(setDoc(doc(ADM(), "settings/autopilot"), { enabled: true, absenceDays: 1 })));
 
+// ---------- v3.1: clearing past sessions, monthly subscription switch, AI settings
+await t("an open session can't be deleted", () => assertFails(deleteDoc(doc(ADM(), "sessions/S2026-12"))));
+await env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), "sessions/S2025-01"), { name: "Session 2025", start: "2025-03-01", months: 6, end: "2025-08-31", status: "closed" }));
+await t("trainers can't clear past sessions", () => assertFails(deleteDoc(doc(TRN(), "sessions/S2025-01"))));
+await t("admin can clear a closed session", () => assertSucceeds(deleteDoc(doc(ADM(), "sessions/S2025-01"))));
+await t("monthly subscription switch saves", () => assertSucceeds(setDoc(doc(ADM(), "settings/portal"), { monthlySub: false }, { merge: true })));
+await t("monthly subscription switch must be yes/no", () => assertFails(setDoc(doc(ADM(), "settings/portal"), { monthlySub: "maybe" }, { merge: true })));
+await t("AI settings save", () => assertSucceeds(setDoc(doc(ADM(), "settings/autopilot"), { enabled: true, ai: true, aiLanguage: "bn", trendAlerts: true })));
+await t("AI language must be a known one", () => assertFails(setDoc(doc(ADM(), "settings/autopilot"), { enabled: true, aiLanguage: "fr" })));
+
 await env.cleanup();
 const fails = results.filter((r) => r[0] === "FAIL");
 const out = results.map((r) => r.join("  ")).join("\n") + `\n\nRULES: ${results.length - fails.length} passed, ${fails.length} failed\n`;

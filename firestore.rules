@@ -323,14 +323,17 @@ service cloud.firestore {
       allow write: if isAdmin() && (id != 'autopilot' || (
         request.resource.data.keys().hasOnly(['enabled', 'expireMembers', 'closeSession', 'graceDays', 'feeReminders', 'feeDay', 'renewalReminders',
                                                'meetingReminders', 'birthdayWishes', 'cleanHolidays', 'deleteProofs', 'proofDays', 'cleanMessages', 'email', 'dailySummary',
-                                               'dataHealth', 'autoFix', 'sealLog', 'absenceAlerts', 'absenceDays', 'staleApplications', 'weeklyReport', 'monthlyReport', 'push'])
+                                               'dataHealth', 'autoFix', 'sealLog', 'absenceAlerts', 'absenceDays', 'staleApplications', 'weeklyReport', 'monthlyReport', 'push',
+                                               'ai', 'aiLanguage', 'trendAlerts'])
+        && (!('aiLanguage' in request.resource.data) || request.resource.data.aiLanguage in ['en', 'bn', 'both'])
         && (!('absenceDays' in request.resource.data) || (request.resource.data.absenceDays is int && request.resource.data.absenceDays >= 3 && request.resource.data.absenceDays <= 60))
         && (!('graceDays' in request.resource.data) || (request.resource.data.graceDays is int && request.resource.data.graceDays >= 0 && request.resource.data.graceDays <= 60))
         && (!('feeDay' in request.resource.data) || (request.resource.data.feeDay is int && request.resource.data.feeDay >= 1 && request.resource.data.feeDay <= 28))
         && (!('proofDays' in request.resource.data) || (request.resource.data.proofDays is int && request.resource.data.proofDays >= 1 && request.resource.data.proofDays <= 365))))
         && (id != 'portal' || (
         request.resource.data.keys().hasOnly(['sessionId', 'admissionsOpen', 'admissionsNote', 'checkinOpen', 'checkinHoursOnly', 'trainersPublish',
-                                               'autoDeleteProof', 'staffIdleMin', 'validityMonths', 'upiId', 'upiName'])
+                                               'autoDeleteProof', 'staffIdleMin', 'validityMonths', 'upiId', 'upiName', 'monthlySub'])
+        && (!('monthlySub' in request.resource.data) || request.resource.data.monthlySub is bool)
         && shortText(request.resource.data, 'admissionsNote', 300) && shortText(request.resource.data, 'upiId', 320)
         && shortText(request.resource.data, 'upiName', 60)
         && (!('staffIdleMin' in request.resource.data) || (request.resource.data.staffIdleMin is int && request.resource.data.staffIdleMin >= 0 && request.resource.data.staffIdleMin <= 240))
@@ -340,7 +343,9 @@ service cloud.firestore {
     // ---------- seasons: one document per session (usually 6 months) ----------
     match /sessions/{id} {
       allow read: if signedIn();
-      allow write: if isAdmin()
+      // only a finished (closed) session can be cleared from the list
+      allow delete: if isAdmin() && resource.data.status == 'closed';
+      allow create, update: if isAdmin()
         && request.resource.data.name is string && request.resource.data.name.size() <= 40
         && request.resource.data.start is string && request.resource.data.end is string
         && request.resource.data.months is int && request.resource.data.months >= 1 && request.resource.data.months <= 24

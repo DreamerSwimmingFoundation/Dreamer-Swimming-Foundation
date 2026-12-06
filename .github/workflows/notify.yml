@@ -3,7 +3,7 @@ name: Phone notifications
 # (see deliverPush in autopilot/run.mjs). Does nothing until Autopilot is connected.
 on:
   schedule:
-    - cron: "*/15 * * * *"
+    - cron: "7,22,37,52 * * * *"   # every 15 minutes, off the busy top of the hour
   workflow_dispatch:
 permissions:
   contents: read
