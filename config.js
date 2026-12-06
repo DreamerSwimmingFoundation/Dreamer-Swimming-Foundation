@@ -13,7 +13,11 @@ window.DSF = {
   // ---- Admin login + Notice Board (see README.md, "Admin login setup") ----
   firebase: {
     apiKey: "AIzaSyBXGRjN-8EAweCjgIPFn2Z0SzDBeDIL6dg",                            // Firebase console > Project settings > Web API key
-    projectId: "bdsf-website-database"                          // Firebase console > Project settings > Project ID
+    projectId: "bdsf-website-database",                          // Firebase console > Project settings > Project ID
+    authDomain: "bdsf-website-database.firebaseapp.com",
+    storageBucket: "bdsf-website-database.firebasestorage.app",
+    messagingSenderId: "243170793920",                         // needed for phone notifications
+    appId: "1:243170793920:web:b4c87ab981a141549f9025"          // needed for phone notifications
   },
 
   vapidKey: "BJEEmTc0nJ5MaoxPZU3GIAXm2GTV_4ocG9zRmF-i5XQPxVlqqy-873B8u7qKwfMjeyPllA-fGx_gUh-75e7spLQ",

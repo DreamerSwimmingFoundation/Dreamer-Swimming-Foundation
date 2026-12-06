@@ -247,7 +247,9 @@ async function boot() {
     root.innerHTML = `<div class="form-card"><h3>Could not load</h3><p class="form-note">Check your internet connection and reload the page.</p></div>`;
     return;
   }
-  const app = F.initializeApp({ apiKey: FBC.apiKey, projectId: FBC.projectId, authDomain: FBC.authDomain || FBC.projectId + ".firebaseapp.com" });
+  const fbOpts = { apiKey: FBC.apiKey, projectId: FBC.projectId, authDomain: FBC.authDomain || FBC.projectId + ".firebaseapp.com" };
+  ["appId", "messagingSenderId", "storageBucket"].forEach((k) => { if (FBC[k]) fbOpts[k] = String(FBC[k]); });   // needed for phone notifications
+  const app = F.initializeApp(fbOpts);
   // Optional App Check (blocks scripts and bots that copy the API key). See README.
   if (CFG.appCheckSiteKey) {
     try {
@@ -2412,7 +2414,7 @@ async function settingsBoard(box, fees) {
     tile("admissions", "📝", "Admissions", A.portal.admissionsOpen ? "Open" : "Closed", A.portal.admissionsOpen ? "ok" : "muted"),
     tile("attendance", "📍", "QR check-in", A.portal.checkinOpen ? "On" : "Off", A.portal.checkinOpen ? "ok" : "muted"),
     tile("payments", "💳", "Fees", fees && fees.admission ? `₹${fees.admission} / ₹${fees.monthly || "—"}` : "Not set", fees && fees.admission ? "ok" : "warn"),
-    tile("notifications", "🔔", "Phone alerts", CFG.vapidKey ? "Ready" : "Not set up", CFG.vapidKey ? "ok" : "warn"),
+    tile("notifications", "🔔", "Phone alerts", pushConfigured() ? "Ready" : "Not set up", pushConfigured() ? "ok" : "warn"),
   ].join("");
   $$("[data-jump]", box).forEach((a) => (a.onclick = (e) => { e.preventDefault(); const t = $(a.getAttribute("href")); if (t) { t.classList.remove("collapsed"); t.scrollIntoView({ behavior: "smooth", block: "start" }); } }));
 }
@@ -2444,10 +2446,12 @@ function wireSettingsUX(p) {
 }
 
 // ---------- phone notifications (web push through Firebase Cloud Messaging)
-const pushSupported = () => !!(CFG.vapidKey && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window && window.isSecureContext);
+const pushSupported = () => !!(pushConfigured() && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window && window.isSecureContext);
 async function sha256hex(t) { const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t)); return Array.from(new Uint8Array(h), (b) => b.toString(16).padStart(2, "0")).join(""); }
+function pushConfigured() { return !!(CFG.vapidKey && FBC.appId && FBC.messagingSenderId); }
 async function enablePush() {
   if (!pushSupported()) throw new Error("This phone or browser can't receive notifications. On iPhone, first add the site to the Home Screen (Share → Add to Home Screen) and open it from there.");
+  if (!pushConfigured()) throw new Error("Phone notifications aren't set up yet: config.js needs appId, messagingSenderId and vapidKey (see Settings → Phone notifications).");
   const perm = await Notification.requestPermission();
   if (perm !== "granted") throw new Error("Notifications are blocked. Allow them for this site in your browser settings.");
   const M = await import(`https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js`);
@@ -2472,8 +2476,9 @@ async function pushSection(box) {
   try { devices = (await F.getDocs(F.collection(db, "pushTokens"))).size; } catch (e) { /* ignore */ }
   box.innerHTML = `<h3>Phone notifications</h3>
     <p class="form-note">Messages, meeting calls and Autopilot reminders can pop up on students', parents' and staff phones, even when the website is closed. New messages go out within about 15 minutes.</p>
-    <p>${CFG.vapidKey ? `<span class="badge ok">Ready</span> ${devices} device${devices === 1 ? "" : "s"} signed up` : `<span class="badge warn">Not set up yet</span>`}</p>
-    ${CFG.vapidKey ? pushButton() : `<details class="ap-setup" open><summary><b>Set up (one time, 2 minutes)</b></summary><ol class="steps">
+    <p>${pushConfigured() ? `<span class="badge ok">Ready</span> ${devices} device${devices === 1 ? "" : "s"} signed up` : `<span class="badge warn">Not set up yet</span>`}</p>
+    ${pushConfigured() ? pushButton() : `<details class="ap-setup" open><summary><b>Set up (one time, 2 minutes)</b></summary><ol class="steps">
+      ${FBC.appId && FBC.messagingSenderId ? "" : `<li>Firebase console → ⚙ Project settings → <i>Your apps</i> → Web app → copy <b>appId</b> and <b>messagingSenderId</b> into the <code>firebase: { … }</code> part of <code>config.js</code>.</li>`}
       <li>Firebase console → ⚙ Project settings → <b>Cloud Messaging</b> → <i>Web Push certificates</i> → <b>Generate key pair</b>.</li>
       <li>Copy the key and add it to <code>config.js</code> as <code>vapidKey: "…"</code>, then upload <code>config.js</code> again.</li>
       <li>Autopilot must be connected (it sends the notifications).</li>
