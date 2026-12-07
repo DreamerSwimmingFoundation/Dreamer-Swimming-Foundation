@@ -5,6 +5,14 @@ if (window.top !== window.self) {
 }
 // Dreamer Swimming Foundation — interactions
 
+// clean web addresses: show /admission instead of /admission.html (both open the same page)
+(function () {
+  var p = location.pathname;
+  if (/\.html$/.test(p) && !/\/404\.html$/.test(p) && !/\/offline\.html$/.test(p)) {
+    try { history.replaceState(history.state, "", p.replace(/index\.html$/, "").replace(/\.html$/, "") + location.search + location.hash); } catch (e) { /* ignore */ }
+  }
+})();
+
 document.getElementById('year').textContent = new Date().getFullYear();
 
 // Nav background on scroll
@@ -59,7 +67,7 @@ function openWhatsApp(text) {
 (function () {
   var cta = $id("applyCta"); if (!cta) return;
   var p = new URLSearchParams(location.search).get("program");
-  if (p) cta.href = "student.html?program=" + encodeURIComponent(p);
+  if (p) cta.href = "student?program=" + encodeURIComponent(p);
 })();
 
 // ---------- public site info set by the office (Settings → Website / Session) ----------
@@ -85,7 +93,7 @@ var siteReady = (function () {
 })();
 siteReady.then(function (site) {
   if (!site || !site.bannerOn || !site.banner) return;
-  var link = ["admission.html", "notices.html", "#visit"].indexOf(site.bannerLink) >= 0 ? site.bannerLink : "";   // only our own pages
+  var link = ["admission", "notices", "#visit", "admission", "notices"].indexOf(site.bannerLink) >= 0 ? String(site.bannerLink).replace(/\.html$/, "") : "";   // only our own pages
   var b = document.createElement(link ? "a" : "div");
   b.className = "site-banner tone-" + (["info", "warn", "ok"].indexOf(site.bannerTone) >= 0 ? site.bannerTone : "info");
   if (link) b.href = link;
@@ -160,7 +168,7 @@ siteReady.then(function (site) {
   function pick(group, btn) { Array.prototype.forEach.call(group.querySelectorAll(".chip"), function (c) { c.classList.toggle("active", c === btn); c.setAttribute("aria-pressed", c === btn); }); }
   function show(key) {
     var r = R[key]; $id("finderName").textContent = r[0]; $id("finderWhy").textContent = r[1];
-    $id("finderApply").href = "admission.html?program=" + encodeURIComponent(r[0]);
+    $id("finderApply").href = "admission?program=" + encodeURIComponent(r[0]);
     res.hidden = false; res.classList.remove("pop"); void res.offsetWidth; res.classList.add("pop");
   }
   goalQ.addEventListener("click", function (e) {
@@ -2629,14 +2637,14 @@ if ("serviceWorker" in navigator && window.isSecureContext) {
     if (!notices.length && !photos.length) return;
     var nb = document.getElementById("liveNotices"), pb = document.getElementById("livePhotos");
     notices.forEach(function (n) {
-      var a = el("a", "live-notice" + (n.important ? " important" : "")); a.href = "notices.html";
+      var a = el("a", "live-notice" + (n.important ? " important" : "")); a.href = "notices";
       a.appendChild(el("span", "live-date", n.createdAt ? new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date(n.createdAt)).split("-").reverse().join("/") : ""));
       a.appendChild(el("b", "", n.title || "Notice"));
       a.appendChild(el("span", "live-text", String(n.text || "").slice(0, 110) + (String(n.text || "").length > 110 ? "…" : "")));
       nb.appendChild(a);
     });
     if (!notices.length) nb.appendChild(el("p", "form-note", "No notices right now."));
-    photos.forEach(function (m) { var a = el("a", "live-thumb"); a.href = "magazine.html"; var i = el("img"); i.src = m.thumb; i.alt = m.title || "Photo from Dreamer Swimming Foundation"; i.loading = "lazy"; a.appendChild(i); pb.appendChild(a); });
+    photos.forEach(function (m) { var a = el("a", "live-thumb"); a.href = "magazine"; var i = el("img"); i.src = m.thumb; i.alt = m.title || "Photo from Dreamer Swimming Foundation"; i.loading = "lazy"; a.appendChild(i); pb.appendChild(a); });
     if (!photos.length) pb.closest(".live-photos").hidden = true;
     box.hidden = false;
     box.querySelectorAll(".reveal").forEach(function (r) { r.classList.add("is-visible"); });

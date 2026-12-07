@@ -359,7 +359,7 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['sessionName', 'sessionStart', 'sessionEnd', 'sessionOpen', 'admissionsOpen',
                                                  'bannerOn', 'banner', 'bannerTone', 'bannerLink', 'holidays', 'holidayDates', 'updatedAt'])
         && shortText(request.resource.data, 'banner', 200) && shortText(request.resource.data, 'sessionName', 40)
-        && (!('bannerLink' in request.resource.data) || request.resource.data.bannerLink in ['', 'admission.html', 'notices.html', '#visit'])
+        && (!('bannerLink' in request.resource.data) || request.resource.data.bannerLink in ['', 'admission', 'notices', 'admission.html', 'notices.html', '#visit'])
         && (!('bannerTone' in request.resource.data) || request.resource.data.bannerTone in ['info', 'warn', 'ok'])
         && (!('holidays' in request.resource.data) || (request.resource.data.holidays is list && request.resource.data.holidays.size() <= 60))
         && (!('holidayDates' in request.resource.data) || (request.resource.data.holidayDates is list && request.resource.data.holidayDates.size() <= 60));
@@ -413,7 +413,8 @@ service cloud.firestore {
     match /pushTokens/{id} {
       allow read, delete: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid);
       allow create, update: if signedIn()
-        && request.resource.data.keys().hasOnly(['token', 'uid', 'email', 'at', 'ua'])
+        && request.resource.data.keys().hasOnly(['token', 'uid', 'email', 'at', 'ua', 'origin'])
+        && (!('origin' in request.resource.data) || (request.resource.data.origin is string && request.resource.data.origin.size() <= 100))
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.email == request.auth.token.email.lower()
         && request.resource.data.token is string && request.resource.data.token.size() <= 4096

@@ -101,8 +101,10 @@ await pay2("pend", { status: "pending", createdAt: ago(5), verifiedAt: null });
 await set("audit/y1", { at: Timestamp.fromDate(new Date(d2(-1) + "T10:00:00+05:30")), by: "admin@gmail.com", action: "Verified payment", target: "b1", detail: "" });
 await set("audit/y2", { at: Timestamp.fromDate(new Date(d2(-1) + "T11:00:00+05:30")), by: "admin@gmail.com", action: "Signed in", target: "", detail: "" });
 await set(`audit_seals/${d2(-2)}`, { day: d2(-2), count: 3, hash: "0".repeat(64) });   // does not match: 0 entries that day
-await set("pushTokens/t_admin", { token: "tokA", uid: "adminuid", email: "admin@gmail.com" });
-await set("pushTokens/t_ok", { token: "tokS", uid: "s_ok", email: "s_ok@x.com" });
+const ORIGIN = "https://dreamerswimmingfoundation.org";
+await set("pushTokens/t_admin", { token: "tokA", uid: "adminuid", email: "admin@gmail.com", origin: ORIGIN });
+await set("pushTokens/t_ok", { token: "tokS", uid: "s_ok", email: "s_ok@x.com", origin: ORIGIN });
+await set("pushTokens/t_old", { token: "tokOld", uid: "s_ok", email: "s_ok@x.com" });   // signed up on the old github.io address
 await set("messages/n1", { kind: "message", audience: "students", title: "Pool closed Friday", by: "admin@gmail.com", at: ago(0.05) });
 // a stand-in for the Gemini API that records exactly what Autopilot sends
 const { createServer } = await import("node:http");
@@ -138,6 +140,9 @@ t("daily summary also goes to the admins' bell", msgs.some((m) => m.id === `auto
 const n1 = await g("messages/n1");
 t("phone notification goes to the right devices", n1.pushed === true && n1.pushCount === 1, JSON.stringify(n1));
 t("admin reports reach the admin's phone", wk && wk.pushCount === 1, JSON.stringify(wk));
+t("phones signed up on the old web address are dropped", !(await db.doc("pushTokens/t_old").get()).exists);
+t("notification layout: icon + title, then type · who, then the lines", /^📊 Weekly report/.test(wk.pushTitle || "") && /^Report · Admins\nWeek /.test(wk.pushBody || "") && /Check-ins: 3/.test(wk.pushBody) && !/^\s*[•—]/m.test(wk.pushBody), JSON.stringify([wk.pushTitle, wk.pushBody]));
+t("student notification says it is for them", /^✉️ Pool closed Friday/.test(n1.pushTitle || "") && /^Message · All students/.test(n1.pushBody || ""), JSON.stringify([n1.pushTitle, n1.pushBody]));
 await set("messages/n2", { kind: "message", audience: "everyone", title: "Holiday tomorrow", by: "admin@gmail.com", at: Timestamp.fromDate(N2) });
 try { await run2(["--notify"]); } catch (e) { t("15-minute notify run", false, String(e.stdout || e)); }
 const n2 = await g("messages/n2");

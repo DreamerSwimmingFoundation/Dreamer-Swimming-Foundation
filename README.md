@@ -26,7 +26,7 @@ Plain HTML/CSS/JS on GitHub Pages, with a student and staff portal on Google Fir
 1. **Create the project** at https://console.firebase.google.com → **Add project** (for example `dreamer-swimming`). Google Analytics is not needed.
 2. **Turn on Google sign-in**: Build → **Authentication** → Get started → Sign-in method → **Google** → Enable → Save.
    Don't enable Email/Password.
-3. **Allow the website address**: Authentication → **Settings** → **Authorized domains** → Add domain → `raja2025-tech.github.io`.
+3. **Allow the website address**: Authentication → **Settings** → **Authorized domains** → Add domain → `dreamerswimmingfoundation.org`, `www.dreamerswimmingfoundation.org` and `dreamerswimmingfoundation.github.io`.
 4. **Create the database**: Build → **Firestore Database** → Create database → **production mode** → location `asia-south1 (Mumbai)`.
 5. **Publish the rules**: Firestore → **Rules** tab → delete everything there → paste the whole of `firestore.rules` → **Publish**.
 6. **Make yourself the first administrator**: Firestore → **Data** → Start collection `staff` →
@@ -48,10 +48,12 @@ Plain HTML/CSS/JS on GitHub Pages, with a student and staff portal on Google Fir
    - **Trainers**: add each trainer's Gmail address.
 10. **Restrict the API key** (recommended): Google Cloud Console → APIs & Services → Credentials →
     "Browser key (auto created by Firebase)" → Application restrictions → **Websites** → add **both**:
-    - `https://raja2025-tech.github.io/*`
+    - `https://dreamerswimmingfoundation.org/*`
+    - `https://www.dreamerswimmingfoundation.org/*`
+    - `https://dreamerswimmingfoundation.github.io/*`
     - `https://YOUR-PROJECT-ID.firebaseapp.com/*` (Google sign-in runs on this page)
 
-    Then Save and wait about 5 minutes. If only the first one is listed, the sign-in pop-up says
+    Then Save and wait about 5 minutes. If the firebaseapp.com line is missing, the sign-in pop-up says
     "The requested action is invalid".
 
 ### If sign-in shows "The requested action is invalid"
@@ -92,7 +94,7 @@ Check these in order:
 2. **DNS records** at the registrar:
    - `A` for `@` → `185.199.108.153`, `185.199.109.153`, `185.199.110.153`, `185.199.111.153`
    - `AAAA` for `@` → `2606:50c0:8000::153`, `2606:50c0:8001::153`, `2606:50c0:8002::153`, `2606:50c0:8003::153`
-   - `CNAME` for `www` → `raja2025-tech.github.io`
+   - `CNAME` for `www` → `dreamerswimmingfoundation.github.io`
 3. **GitHub** → this repo → Settings → Pages → *Custom domain* → `dreamerswimmingfoundation.org` → Save. When the certificate is ready (up to a day), tick **Enforce HTTPS**.
 4. **Firebase console** → Authentication → Settings → *Authorized domains* → add `dreamerswimmingfoundation.org` and `www.dreamerswimmingfoundation.org`. Sign-in fails on the new domain until this is done.
 5. **Google Cloud** → APIs & Services → Credentials → the web API key → *Website restrictions* → add `https://dreamerswimmingfoundation.org/*` and `https://www.dreamerswimmingfoundation.org/*`.
@@ -146,6 +148,10 @@ Autopilot can ask Google Gemini for a short daily analysis (busy or empty batche
 3. Optional: a repository *variable* `GEMINI_MODEL` picks another model (default `gemini-flash-latest`, which always points to Google's current Flash model).
 
 **Privacy:** only totals are sent (counts per batch, amounts, trends). Names, phone numbers, Student IDs, emails, photos and documents never leave Firebase. An automatic test checks this on every change.
+
+### After moving to a new web address
+
+Phones that turned on notifications on the old address (raja2025-tech.github.io) stop getting them; Autopilot removes those sign-ups by itself. Each person opens the portal at **dreamerswimmingfoundation.org** and taps **🔔 Get notifications on this phone** once again. (Only addresses listed in the optional `PUSH_ORIGINS` repository variable — by default `https://dreamerswimmingfoundation.org` — receive notifications.)
 
 ### Timing
 
@@ -207,7 +213,7 @@ The database rules enforce these switches, so they can't be bypassed from a brow
 
 **Recommended extra protection** (in the Firebase / Google Cloud console):
 1. Turn on **2-Step Verification** for every staff Google account.
-2. Restrict the web API key to your site (`raja2025-tech.github.io/*`, `*.firebaseapp.com/*`).
+2. Restrict the web API key to your site (`dreamerswimmingfoundation.org/*`, `www.dreamerswimmingfoundation.org/*`, `*.firebaseapp.com/*`).
 3. Turn on **App Check** with reCAPTCHA v3 and put the site key in `config.js` as `appCheckSiteKey`.
 4. After a fresh start, optionally remove old test sign-ins under Authentication → Users.
 
@@ -234,7 +240,7 @@ The database rules enforce these switches, so they can't be bypassed from a brow
   page can't be used to list students by guessing numbers.
 
 ### Optional: App Check (blocks bots and copied API keys)
-1. Create a **reCAPTCHA v3** key at https://www.google.com/recaptcha/admin for `raja2025-tech.github.io`.
+1. Create a **reCAPTCHA v3** key at https://www.google.com/recaptcha/admin for `dreamerswimmingfoundation.org`.
 2. Firebase console → **App Check** → your web app → reCAPTCHA v3 → paste the **secret key** there (it stays in Firebase).
 3. Put only the **site key** in `config.js`: `appCheckSiteKey: "6Lc…",`
 4. Wait a day, check App Check → Metrics shows "verified" requests, then click **Enforce** for Cloud Firestore and Authentication.

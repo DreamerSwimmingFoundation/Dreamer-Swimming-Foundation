@@ -9,8 +9,11 @@ const FBC = CFG.firebase || {};
 const root = document.getElementById("app");
 const KIND = root ? root.dataset.portal : "";
 
-const APP_VERSION = "3.1.0";
+const APP_VERSION = "3.2.0";
+// addresses the site used before dreamerswimmingfoundation.org (printed QR posters still point there)
+const OLD_ORIGINS = ["https://raja2025-tech.github.io", "https://dreamerswimmingfoundation.github.io"];
 const CHANGELOG = [
+  ["3.2.0", "New address dreamerswimmingfoundation.org with clean page addresses (no .html), clearer phone notifications for students, trainers and admins, old QR posters keep working."],
   ["3.1.0", "Dates as DD/MM/YYYY everywhere, serial numbers in lists, payment and attendance filters with an attendance register, settings folded by default, clear past sessions, monthly subscription off by default, AI insights from Autopilot."],
   ["3.0.0", "Audit-ready records: receipts are cancelled, never deleted; every change keeps its old version; daily sealed activity log. Smarter Autopilot with data-health checks and phone notifications."],
   ["2.6.0", "Re-admission, notification bell, parents' and trainers' meetings with replies, Autopilot."],
@@ -29,7 +32,10 @@ const ORG = {
   addr1: "Barrackpur Road, (Singha Garh), P.O. - Nabapally P.S. - Barasat",
   addr2: "Dist. - 24 P.G.S. (N) Kolkata - 700 126",
   cin: "CIN : U85300WB2022NPL257843",
+  mail: "dreamerswimmingfoundation@gmail.com",
+  web: "www.dreamerswimmingfoundation.org",
 };
+ORG.contact = `E-mail: ${ORG.mail}   |   Website: ${ORG.web}`;
 const PROGRAMS = ["Novice Training", "Semi-Advance Training", "Advance Training", "Competitive Swimmer Training",
   "First Aid Training", "Lifesaving & Lifeguard Training"];
 const LEVELS = PROGRAMS.slice(0, 4);
@@ -209,6 +215,8 @@ function errText(e) {
   if (c === "auth/unauthorized-domain") return "This website address is not yet allowed to sign in. The site admin must add it in Firebase: Authentication → Settings → Authorized domains.";
   if (c === "auth/operation-not-allowed") return "Google sign-in is not switched on yet. The site admin must enable it in Firebase: Authentication → Sign-in method.";
   if (c === "auth/network-request-failed") return "No connection. Check your internet and try again.";
+  if (c === "auth/permission-denied-on-the-service" || c.startsWith("auth/requests-from-referer") || c.startsWith("auth/requests-to-this-api"))
+    return `Sign-in is blocked for this website address (${location.hostname}). The site admin must allow it: Google Cloud console → APIs & Services → Credentials → Browser key → add https://${location.hostname}/* under Website restrictions (and allow Identity Toolkit API), and add ${location.hostname} in Firebase → Authentication → Settings → Authorized domains. [${c}]`;
   return (e && e.message) || "Something went wrong. Please try again.";
 }
 async function busy(btn, label, fn) {
@@ -297,7 +305,7 @@ function signInView() {
       ${inApp ? `<p class="callout warn">You seem to be inside an app's built-in browser. Google sign-in may not work here. Open this page in Chrome or Safari.</p>` : ""}
       <button type="button" class="gbtn" id="gSignIn">${G_LOGO}<span>Continue with Google</span></button>
       ${KIND === "admin" ? `<label class="keep"><input type="checkbox" id="keepIn"> Keep me signed in on this device <span class="hint">(only on your own phone or computer)</span></label>` : ""}
-      <p class="form-note small">We only use your Google name and email to sign you in. See our <a href="privacy.html">Privacy policy</a>.</p>
+      <p class="form-note small">We only use your Google name and email to sign you in. See our <a href="privacy">Privacy policy</a>.</p>
     </div>`;
   // staff: signed out when the browser closes, unless "Keep me signed in" is ticked.
   // Set here (not on click) so the Google popup opens immediately and isn't blocked.
@@ -358,7 +366,7 @@ async function studentPortal() {
   const staff = await getStaff();
   if (staff) {
     // staff accounts can't use the Student portal
-    blockedMsg = `${esc(user.email)} is a staff account and can't sign in to the Student portal. Please use the <a href="admin.html">Staff login</a>.`;
+    blockedMsg = `${esc(user.email)} is a staff account and can't sign in to the Student portal. Please use the <a href="admin">Staff login</a>.`;
     setRole("staff"); await F.signOut(auth); return;
   }
   setRole("student");
@@ -463,7 +471,7 @@ function applicationForm(me) {
           <p>I here by affirm that the details given above by me are true and I am joinning the swimming class on my own desire. I also confirm that I will not hold either the institution / teacher / trainer or fellow students responsible for any untoward mishap / loss / damage or accident that may occur to me during the course of my training. I agree to abide by the rules &amp; regulation of the Club.</p>
           <p class="nb"><b>N.B.:</b> 1. AT ANY CIRCUMSTANCES THE ADMISSION FEES ARE NON-REFUNDABLE.<br>2. IF ANY KIND OF DISEASE INFORM US MANDATORY.</p>
         </div>
-        <div class="field full check"><label><input type="checkbox" id="a_consent" ${d.consent ? "checked" : ""}> <span>I accept the declaration above and agree to the <a href="privacy.html" target="_blank">Privacy policy</a>. This counts as the applicant's signature. *</span></label></div>
+        <div class="field full check"><label><input type="checkbox" id="a_consent" ${d.consent ? "checked" : ""}> <span>I accept the declaration above and agree to the <a href="privacy" target="_blank">Privacy policy</a>. This counts as the applicant's signature. *</span></label></div>
         <div class="field full check"><label><input type="checkbox" id="a_gconsent" ${d.guardianConsent ? "checked" : ""}> <span>I am the swimmer's parent or guardian and I accept the declaration on the swimmer's behalf (guardian's signature). *</span></label></div>
       </div>
       <div class="cta-row"><button class="btn btn-coral" type="submit">${me ? "Save admission form" : "Submit admission form"}</button>${me ? `<button type="button" class="btn btn-outline" id="cancelEdit">Cancel</button>` : ""}</div>
@@ -758,7 +766,7 @@ function dashboard() {
     </section>
     <div class="portal-grid">
       <section class="form-card" id="d-today"><h3>Today's check-in</h3><div id="todayBox"><p class="form-note">Loading…</p></div><div id="nextBatch" class="next-batch" hidden></div></section>
-      <section class="form-card" id="d-notices"><h3>Notice board</h3><div id="noticeBox" class="mini-list"><p class="form-note">Loading…</p></div><a class="lane-link" href="notices.html">All notices <span aria-hidden="true">→</span></a></section>
+      <section class="form-card" id="d-notices"><h3>Notice board</h3><div id="noticeBox" class="mini-list"><p class="form-note">Loading…</p></div><a class="lane-link" href="notices">All notices <span aria-hidden="true">→</span></a></section>
     </div>
     <section class="form-card wide" id="d-att"><div class="sec-head"><h3>Attendance</h3><div class="cal-nav"><button type="button" class="btn btn-outline btn-sm" id="calPrev" aria-label="Previous month">‹</button><b id="calLabel"></b><button type="button" class="btn btn-outline btn-sm" id="calNext" aria-label="Next month">›</button></div></div>
       <div class="streak-row" id="streakRow"></div>
@@ -772,7 +780,7 @@ function dashboard() {
     <section class="form-card wide" id="d-profile"><div class="sec-head"><h3>My profile</h3><span class="toolbar"><button type="button" class="btn btn-outline btn-sm" data-admform>Admission form (PDF)</button><button type="button" class="btn btn-outline btn-sm" id="profEdit">Edit details</button></span></div>
       <div id="profBox">${profileView(me)}</div></section>
     <section class="form-card wide" id="d-privacy"><h3>My data &amp; privacy</h3>
-      <p class="form-note">Download a PDF of everything we hold about you, or ask us to delete it. See the <a href="privacy.html">Privacy policy</a>.</p>
+      <p class="form-note">Download a PDF of everything we hold about you, or ask us to delete it. See the <a href="privacy">Privacy policy</a>.</p>
       ${me.deleteRequested ? `<p class="callout warn">You asked us to delete your data on ${fmtDate(me.deleteRequestedAt)}. Our team will contact you and complete it within 30 days.</p>` : ""}
       <div class="cta-row"><button type="button" class="btn btn-outline btn-sm" id="myData">Download my data (PDF)</button>${me.deleteRequested ? "" : `<button type="button" class="btn btn-outline btn-sm danger" id="delReq">Request deletion</button>`}</div></section>`;
 }
@@ -942,6 +950,7 @@ async function admissionFormPdf(st, opt = {}) {
   doc.setFont("helvetica", "bold"); doc.setFontSize(7.4); doc.text(ORG.aff, 249, 85, { align: "center" });
   doc.setFont("helvetica", "normal"); doc.setFontSize(8.1); doc.text(ORG.addr1, 249, 99, { align: "center" }); doc.text(ORG.addr2, 249, 109, { align: "center" });
   doc.setFont("helvetica", "bold"); doc.text(ORG.cin, 249, 120, { align: "center" });
+  doc.setFont("helvetica", "normal"); doc.setFontSize(7); doc.text(ORG.contact, 185, 133, { align: "center" });
   // photo box
   doc.setLineWidth(0.9); doc.rect(360, 124, 67, 73.5);
   const ph = safePhoto(st.photo);
@@ -1017,6 +1026,7 @@ async function receiptPdf(p, st) {
   pdfTitle(doc, 143, 537, 67);
   doc.setFont("helvetica", "normal"); doc.setFontSize(9.2); doc.text(ORG.addr1, 339, 84, { align: "center" }); doc.text(ORG.addr2, 339, 99.5, { align: "center" });
   doc.setFont("helvetica", "bold"); doc.text(ORG.cin, 339, 114, { align: "center" });
+  doc.setFont("helvetica", "normal"); doc.setFontSize(8.2); doc.text(ORG.contact, 339, 127, { align: "center" });
   const s = st || {};
   const address = [s.address, s.po && "P.O. " + s.po, s.ps && "P.S. " + s.ps, s.dist, s.pin].filter(Boolean).join(", ");
   pdfField(doc, "Name", 46, 148, 579, pdfTxt(s.name || p.name).toUpperCase() + (p.studentId ? `  (${p.studentId})` : ""), { size: 10 });
@@ -1052,6 +1062,7 @@ async function qrPosterPdf(url) {
   await pdfLogo(doc, 85, 14, 40, 24);
   doc.setTextColor(25, 25, 25); pdfTitle(doc, 25, 185, 52);
   doc.setFont("helvetica", "normal"); doc.setFontSize(9.5); doc.text(ORG.addr1 + ", " + ORG.addr2, 105, 60, { align: "center" });
+  doc.setFontSize(9); doc.text(ORG.contact, 105, 66, { align: "center" });
   doc.setFont("helvetica", "bold"); doc.setFontSize(26); doc.text("SCAN FOR ATTENDANCE", 105, 80, { align: "center" });
   const q = window.qrcode(0, "M"); q.addData(url); q.make();
   const n = q.getModuleCount(), size = 130, cell = size / (n + 8), x0 = 105 - size / 2, y0 = 90;
@@ -1060,6 +1071,7 @@ async function qrPosterPdf(url) {
   doc.setFont("helvetica", "normal"); doc.setFontSize(13);
   doc.text(["1. Open the Dreamer Student portal and sign in.", "2. Tap \"Scan QR to mark present\" and scan this code.", `3. Allow location. It works only within ${CHECKIN_RADIUS_M} metres of this poster.`], 32, 236);
   doc.setFontSize(9); doc.setTextColor(120, 120, 120); doc.text("Students only, once a day. Staff mark swimmers without a phone from the Staff portal.", 105, 280, { align: "center" });
+  doc.text(ORG.contact, 105, 287, { align: "center" });
   doc.save("dsf-attendance-qr.pdf");
 }
 
@@ -1083,6 +1095,7 @@ async function myDataPdf(me, att, pay, certs) {
     doc.setFillColor(...NAVY); doc.rect(0, 0, W, 30, "F");
     doc.setTextColor(255, 255, 255); doc.setFont("helvetica", "bold"); doc.setFontSize(15); doc.text("Dreamer Swimming Foundation", M + 26, 13);
     doc.setFont("helvetica", "normal"); doc.setFontSize(10); doc.text("My data - personal record", M + 26, 20);
+    doc.setFontSize(7.5); doc.text(ORG.contact, M + 26, 26);
     if (header.logo) { doc.setFillColor(255, 255, 255); doc.roundedRect(M, 6, 22, 16, 2, 2, "F"); doc.addImage(header.logo, "PNG", M + 1.5, 8, 19, 11.5); }
     y = 40; doc.setTextColor(...NAVY);
   };
@@ -1128,7 +1141,7 @@ async function myDataPdf(me, att, pay, certs) {
   table(["Number", "Certificate", "Issued", "Status"], certs.map((c) => [c.id, `${c.heading}: ${c.title}`, fmtDate(c.issuedOn), st(c.status)]), [40, 90, 28, 20]);
   section("How we use this data");
   doc.setFont("helvetica", "normal"); doc.setFontSize(9);
-  const note = doc.splitTextToSize(`We use these details only to run your training: admission, fees, attendance, certificates and emergencies. Trainers see only your name, student ID, program, batch and attendance. Location is checked only when you scan the check-in QR, and a check-in is saved only when you are within ${CHECKIN_RADIUS_M} m of the pool. Full policy: ` + new URL("privacy.html", location.href).href, W - 2 * M);
+  const note = doc.splitTextToSize(`We use these details only to run your training: admission, fees, attendance, certificates and emergencies. Trainers see only your name, student ID, program, batch and attendance. Location is checked only when you scan the check-in QR, and a check-in is saved only when you are within ${CHECKIN_RADIUS_M} m of the pool. Full policy: ` + new URL("privacy", location.href).href, W - 2 * M);
   ensure(note.length * 4.6); doc.text(note, M, y); y += note.length * 4.6;
   const n = doc.getNumberOfPages();
   for (let i = 1; i <= n; i++) {
@@ -1159,8 +1172,9 @@ async function openScanner() {
   const cv = document.createElement("canvas"), g = cv.getContext("2d", { willReadFrequently: true });
   const handle = (text) => {
     let u; try { u = new URL(text); } catch (e) { return false; }
-    const here = new URL("attend.html", location.href);
-    if (u.origin !== here.origin || u.pathname !== here.pathname || !u.searchParams.get("c")) { msg.textContent = "That isn't a Dreamer check-in QR. Scan the code on the trainer's screen."; return false; }
+    const here = new URL("attend", location.href);
+    const ours = u.origin === here.origin || OLD_ORIGINS.includes(u.origin);
+    if (!ours || !/\/attend(\.html)?$/.test(u.pathname) || !u.searchParams.get("c")) { msg.textContent = "That isn't a Dreamer check-in QR. Scan the code on the trainer's screen."; return false; }
     msg.textContent = "Got it! Marking you present…"; close(); location.href = here.pathname + "?c=" + encodeURIComponent(u.searchParams.get("c")); return true;
   };
   const scan = async () => {
@@ -1207,6 +1221,15 @@ function attTable(rows, staffView) {
 // =====================================================================
 const MSG_KINDS = { summary: "Daily summary", report: "Report", health: "Data health", absent: "We miss you", stale: "Application", message: "Message", parents_meeting: "Parents' meeting", trainers_meeting: "Trainers' meeting", reminder: "Reminder", fee: "Fee reminder", renewal: "Renewal", birthday: "Birthday" };
 const isMeeting = (m) => /_meeting$/.test(m.kind || "");
+const audienceLabel = (m) => ({ admins: "For admins", staff: "For trainers & staff", students: "For all students", batch: `For ${m.batch || "a"} batch`, student: "Personal", everyone: "For everyone" }[m.audience] || "");
+function msgBodyHtml(body) {
+  const lines = String(body || "").split(/\n/).map((l) => l.replace(/\s+$/, "")).filter((l) => l.trim() && !/^[\s—–-]+$/.test(l));
+  let html = "", list = [];
+  const flush = () => { if (list.length) { html += `<ul class="msg-list">${list.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`; list = []; } };
+  lines.forEach((l) => { const b = /^\s*[•*·-]\s+(.*)$/.exec(l); if (b) list.push(b[1]); else if (/^\s{2,}\S/.test(l) && list.length) list[list.length - 1] += " · " + l.trim(); else { flush(); html += `<p>${esc(l.trim())}</p>`; } });
+  flush();
+  return html;
+}
 async function myMessages() {
   const q = (...w) => F.getDocs(F.query(F.collection(db, "messages"), ...w)).then((x) => x.docs.map((d) => Object.assign({ id: d.id }, d.data()))).catch(() => []);
   let lists;
@@ -1255,8 +1278,8 @@ async function openInbox(msgs, last) {
   const mine = {};
   await Promise.all(msgs.filter(isMeeting).map((m) => F.getDoc(F.doc(db, "messages", m.id, "rsvp", user.uid)).then((d) => { if (d.exists()) mine[m.id] = d.data().answer; }).catch(() => {})));
   const dlg = modal(`<h3>Notifications</h3>${msgs.length ? msgs.map((m) => `<article class="msg ${(toDate(m.at) || 0) > last ? "new" : ""}" data-m="${esc(m.id)}">
-      <p class="msg-kind"><span class="badge ${isMeeting(m) ? "info" : m.kind === "fee" || m.kind === "renewal" ? "warn" : "muted"}">${esc(MSG_KINDS[m.kind] || "Message")}</span> <small>${fmtDate(m.at)}</small></p>
-      <h4>${esc(m.title)}</h4>${meetLine(m)}<p class="msg-body">${esc(m.body || "").replace(/\n/g, "<br>")}</p>
+      <p class="msg-kind"><span class="badge ${isMeeting(m) ? "info" : m.kind === "fee" || m.kind === "renewal" ? "warn" : "muted"}">${esc(MSG_KINDS[m.kind] || "Message")}</span> ${audienceLabel(m) ? `<span class="msg-aud">${esc(audienceLabel(m))}</span>` : ""} <small>${fmtDate(m.at)} ${fmtTime(m.at)}</small></p>
+      <h4>${esc(m.title)}</h4>${meetLine(m)}<div class="msg-body">${msgBodyHtml(m.body)}</div>
       ${isMeeting(m) && m.meetDate >= istDay() ? `<div class="rsvp" role="group" aria-label="Will you attend?">${[["yes", "I'll attend"], ["maybe", "Maybe"], ["no", "Can't attend"]].map(([v, l]) => `<button type="button" class="btn btn-sm ${mine[m.id] === v ? "btn-solid" : "btn-outline"}" data-rsvp="${v}">${l}</button>`).join("")}<button type="button" class="btn-link" data-ics>Add to calendar</button></div>` : ""}
     </article>`).join("") : `<p class="empty">No notifications yet.</p>`}`);
   $$("[data-rsvp]", dlg).forEach((b) => (b.onclick = async () => {
@@ -1380,7 +1403,7 @@ async function downloadCertificate(c) {
   g.fillText("Date of issue: " + fmtDate(c.issuedOn), 200, 1150); g.fillText("Certificate no.: " + c.id, 200, 1195);
   g.textAlign = "right"; g.strokeStyle = "#04222E"; g.lineWidth = 2; g.beginPath(); g.moveTo(W - 640, 1150); g.lineTo(W - 360, 1150); g.stroke();
   g.font = `400 26px ${F1}`; g.fillText("Authorised signatory", W - 380, 1190);
-  const url = new URL("verify.html?c=" + encodeURIComponent(c.id), location.href).href;
+  const url = new URL("verify?c=" + encodeURIComponent(c.id), location.href).href;
   const svg = qrSvg(url);
   if (svg) {
     const qi = await loadImage("data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg)).catch(() => null);
@@ -1390,22 +1413,22 @@ async function downloadCertificate(c) {
 }
 
 // =====================================================================
-//  ATTENDANCE CHECK-IN (attend.html?c=CODE)
+//  ATTENDANCE CHECK-IN (attend?c=CODE)
 // =====================================================================
 async function attendPage() {
   const code = new URLSearchParams(location.search).get("c") || "";
   const shell = (title, body, kind = "") => { root.innerHTML = accountBar("", S.me && S.me.name) + `<section class="form-card checkin ${kind}"><h3>${title}</h3>${body}</section>`; wireSignOut(); };
   if (!code) { shell("Scan the QR code at the pool", `<p>Ask your trainer to show the check-in QR code, then scan it here.</p><div class="cta-row"><button type="button" class="btn btn-coral" id="scanBtn">Scan QR to mark present</button></div>`); $("#scanBtn").onclick = openScanner; return; }
   root.innerHTML = `<p class="form-note">Checking your account…</p>`;
-  if (await getStaff()) return shell("This is a staff account", `<p>Only students check in by scanning. To mark a student present, use <a href="admin.html#attendance">Staff portal → Attendance</a>.</p>`);
+  if (await getStaff()) return shell("This is a staff account", `<p>Only students check in by scanning. To mark a student present, use <a href="admin#attendance">Staff portal → Attendance</a>.</p>`);
   const snap = await F.getDoc(F.doc(db, "students", user.uid));
   const me = snap.exists() ? snap.data() : null;
   S.me = me;
-  if (!me) return shell("No student account found", `<p>This Google account hasn't applied yet. Sign in with the account you applied with, or <a href="student.html">apply now</a>.</p>`, "bad");
-  if (me.status !== "active") return shell("Check-in not available", `<p>Check-in is available once your admission is confirmed and your membership is active.</p><p><a href="student.html">Open the Student portal</a></p>`, "bad");
+  if (!me) return shell("No student account found", `<p>This Google account hasn't applied yet. Sign in with the account you applied with, or <a href="student">apply now</a>.</p>`, "bad");
+  if (me.status !== "active") return shell("Check-in not available", `<p>Check-in is available once your admission is confirmed and your membership is active.</p><p><a href="student">Open the Student portal</a></p>`, "bad");
   const day = istDay(), ref = F.doc(db, "attendance", user.uid + "_" + day);
   const prior = await F.getDoc(ref).catch(() => null);
-  if (prior && prior.exists()) return shell("Already checked in today", `<p class="checked"><span aria-hidden="true">✓</span> ${esc(me.name)}, you checked in at ${fmtTime(prior.data().at)}.</p><p><a href="student.html#d-att">See your attendance</a></p>`, "ok");
+  if (prior && prior.exists()) return shell("Already checked in today", `<p class="checked"><span aria-hidden="true">✓</span> ${esc(me.name)}, you checked in at ${fmtTime(prior.data().at)}.</p><p><a href="student#d-att">See your attendance</a></p>`, "ok");
   const [pt, portal, site] = await Promise.all([F.getDoc(F.doc(db, "settings", "checkin")).then((d) => (d.exists() ? d.data() : null)).catch(() => null), getPortal(), getSite()]);
   if (!pt) return shell("Check-in isn't set up yet", `<p>Please ask your trainer to mark you present today.</p>`, "bad");
   const hol = (site.holidays || []).find((h) => h.slice(0, 10) === day);
@@ -1442,8 +1465,8 @@ async function attendPage() {
         uid: user.uid, name: me.name, studentId: me.studentId || "", program: me.program || "", batch: me.batch || "",
         day, code, at: F.serverTimestamp(), lat: Math.round(here.lat * 1e6) / 1e6, lng: Math.round(here.lng * 1e6) / 1e6, acc: here.acc, method: "qr",
       });
-      history.replaceState(null, "", "attend.html");
-      shell("You're checked in", `<p class="checked big"><span aria-hidden="true">✓</span> ${esc(me.name)}</p><p>${fmtDate(day)}, ${fmtTime(new Date())}. Have a great swim!</p><p><a href="student.html#d-att">See your attendance</a></p>`, "ok");
+      history.replaceState(null, "", "attend");
+      shell("You're checked in", `<p class="checked big"><span aria-hidden="true">✓</span> ${esc(me.name)}</p><p>${fmtDate(day)}, ${fmtTime(new Date())}. Have a great swim!</p><p><a href="student#d-att">See your attendance</a></p>`, "ok");
     } catch (e) {
       const denied = (e.code || "").includes("permission-denied");
       shell("Check-in failed", `<p>${denied ? `This QR code isn't valid any more, or you're more than ${CHECKIN_RADIUS_M} m from the check-in point. Scan the QR poster at the pool again.` : esc(errText(e))}</p>`, "bad");
@@ -1509,7 +1532,7 @@ async function staffPortal() {
   A.staff = await getStaff();
   if (!A.staff) {
     // students (and anyone not on the staff list) can't use the Staff portal
-    blockedMsg = `${esc(user.email)} is not a staff account and can't sign in here. Students please use the <a href="student.html">Student login</a>.`;
+    blockedMsg = `${esc(user.email)} is not a staff account and can't sign in here. Students please use the <a href="student">Student login</a>.`;
     await F.signOut(auth); return;
   }
   setRole("staff");
@@ -2125,7 +2148,7 @@ async function tAttendance(p) {
 
 
 // ---------- the fixed check-in QR (printed once and kept at the pool)
-const checkinUrl = (code) => new URL("attend.html?c=" + encodeURIComponent(code), location.href).href;
+const checkinUrl = (code) => new URL("attend?c=" + encodeURIComponent(code), location.href).href;
 async function getKiosk() { const d = await F.getDoc(F.doc(db, "kiosk", "current")); return d.exists() && d.data().code && !d.data().day ? d.data() : null; }
 function newCode() { const a = new Uint8Array(18); crypto.getRandomValues(a); return Array.from(a, (b) => "abcdefghjkmnpqrstuvwxyz23456789"[b % 31]).join(""); }
 async function getCheckin() { const d = await F.getDoc(F.doc(db, "settings", "checkin")).catch(() => null); return d && d.exists() ? d.data() : null; }
@@ -2356,7 +2379,7 @@ async function tMagazine(p) {
         <div class="field full"><label for="g_files">Photos or PDF *</label><input id="g_files" type="file" accept="image/*,application/pdf" multiple></div>
       </div>
       <p class="form-note" id="g_prog" aria-live="polite"></p>
-      <div class="cta-row"><button class="btn btn-coral" type="submit">Upload</button><a class="btn btn-outline" href="magazine.html" target="_blank">View Magazine</a></div></form></details>
+      <div class="cta-row"><button class="btn btn-coral" type="submit">Upload</button><a class="btn btn-outline" href="magazine" target="_blank">View Magazine</a></div></form></details>
     <section class="form-card wide"><h3>Published (${list.length})</h3><div class="mag-admin">${list.map((m) => `<div class="mag-a-item" data-id="${esc(m.id)}">
       ${m.type === "pdf" ? `<span class="mag-pdf-ico" aria-hidden="true">PDF</span>` : `<img src="${safePhoto(m.thumb)}" alt="">`}
       <span><b>${esc(m.title)}</b><small>${esc(m.category)} · ${fmtDate(m.createdAt)}${m.type === "pdf" ? " · " + (m.size / 1048576).toFixed(1) + " MB" : ""}</small></span>
@@ -2459,7 +2482,7 @@ async function tNotices(p) {
       <div class="field full"><label for="n_title">Title *</label><input id="n_title" maxlength="120"></div>
       <div class="field full"><label for="n_text">Message *</label><textarea id="n_text" rows="4" maxlength="2000"></textarea></div>
       <div class="field full check"><label><input type="checkbox" id="n_imp"> Mark as important</label></div></div>
-      <div class="cta-row"><button class="btn btn-coral" type="submit">Post notice</button><a class="btn btn-outline" href="notices.html" target="_blank">View Notice Board</a></div></form></details>
+      <div class="cta-row"><button class="btn btn-coral" type="submit">Post notice</button><a class="btn btn-outline" href="notices" target="_blank">View Notice Board</a></div></form></details>
     <section class="form-card wide"><h3>Posted notices</h3>${list.map((n) => `<div class="mini-row${n.important ? " notice-mini imp" : ""}" data-id="${n.id}"><span><b>${esc(n.title)}</b><small>${fmtDate(n.createdAt)}${n.by ? " · " + esc(n.by) : ""}</small><small class="clip">${esc(n.text)}</small></span><button type="button" class="btn btn-outline btn-sm danger" data-del>Delete</button></div>`).join("") || `<p class="empty">No notices yet.</p>`}</section>`;
   $("#noticeForm").addEventListener("submit", async (ev) => {
     ev.preventDefault(); const f = ev.target; formError(f, "");
@@ -2545,8 +2568,19 @@ async function enablePush() {
   const reg = await navigator.serviceWorker.ready;
   const token = await M.getToken(M.getMessaging(), { vapidKey: CFG.vapidKey, serviceWorkerRegistration: reg });
   if (!token) throw new Error("Couldn't turn on notifications. Try again.");
-  await F.setDoc(F.doc(db, "pushTokens", await sha256hex(token)), { token, uid: user.uid, email: (user.email || "").toLowerCase(), at: F.serverTimestamp(), ua: navigator.userAgent.slice(0, 120) });
+  // origin = which web address this phone signed up on; Autopilot only notifies the current address
+  await F.setDoc(F.doc(db, "pushTokens", await sha256hex(token)), { token, uid: user.uid, email: (user.email || "").toLowerCase(), at: F.serverTimestamp(), ua: navigator.userAgent.slice(0, 120), origin: location.origin });
   try { localStorage.setItem("dsf_push_" + user.uid, "1"); } catch (e) { /* ignore */ }
+}
+// already allowed on this phone: quietly refresh the sign-up (tokens change, and after a move to a new address)
+async function refreshPush() {
+  try {
+    if (!pushSupported() || !pushConfigured() || Notification.permission !== "granted") return;
+    const k = "dsf_push_at_" + user.uid, last = +(localStorage.getItem(k) || 0);
+    if (Date.now() - last < 7 * 86400000 && localStorage.getItem("dsf_push_origin") === location.origin) return;
+    await enablePush();
+    localStorage.setItem(k, String(Date.now())); localStorage.setItem("dsf_push_origin", location.origin);
+  } catch (e) { /* stays as it was; the button is still there */ }
 }
 function pushButton() {
   if (!pushSupported()) return "";
@@ -2554,6 +2588,7 @@ function pushButton() {
   return on ? `<p class="push-on">🔔 Notifications are on for this phone</p>` : `<button type="button" class="btn btn-solid btn-sm" data-push>🔔 Get notifications on this phone</button>`;
 }
 function wirePushButtons() {
+  refreshPush();
   $$("[data-push]").forEach((b) => (b.onclick = () => busy(b, "Turning on…", enablePush).then(() => { b.outerHTML = `<p class="push-on">🔔 Notifications are on for this phone</p>`; toast("Notifications turned on."); logAct && KIND === "admin" && logAct("Turned on phone notifications"); }).catch((e) => toast(e.message || errText(e), "error"))));
 }
 async function pushSection(box) {
@@ -2777,10 +2812,10 @@ async function websiteSection(box) {
     <label class="switch"><input type="checkbox" id="w_on" ${site.bannerOn ? "checked" : ""}><span class="sw" aria-hidden="true"></span><span><b>Show an announcement banner</b><small>A strip at the top of every page, e.g. “Admissions open for Session 2027 — limited seats”.</small></span></label>
     <div class="form-grid"><div class="field full"><label for="w_text">Banner text</label><input id="w_text" maxlength="200" value="${esc(site.banner || "")}"></div>
       <div class="field"><label for="w_tone">Style</label><select id="w_tone">${[["info", "Blue (information)"], ["warn", "Orange (important)"], ["ok", "Green (good news)"]].map(([v, l]) => `<option value="${v}"${site.bannerTone === v ? " selected" : ""}>${l}</option>`).join("")}</select></div>
-      <div class="field"><label for="w_link">Banner link <span class="hint">(optional)</span></label><select id="w_link">${[["", "No link"], ["admission.html", "Admission page"], ["notices.html", "Notice board"], ["#visit", "Contact / map"]].map(([v, l]) => `<option value="${v}"${(site.bannerLink || "") === v ? " selected" : ""}>${l}</option>`).join("")}</select></div></div>
+      <div class="field"><label for="w_link">Banner link <span class="hint">(optional)</span></label><select id="w_link">${[["", "No link"], ["admission", "Admission page"], ["notices", "Notice board"], ["#visit", "Contact / map"]].map(([v, l]) => `<option value="${v}"${(site.bannerLink || "").replace(/\.html$/, "") === v ? " selected" : ""}>${l}</option>`).join("")}</select></div></div>
     <div class="field"><label for="w_hol">Pool closed on (holidays)</label><textarea id="w_hol" rows="4" placeholder="2026-12-25 Christmas&#10;2027-01-26 Republic Day">${esc(hol)}</textarea>
       <p class="form-note">One per line: date, then the reason. The website shows “Closed today” and QR check-in is switched off on these days. Past dates are removed automatically.</p></div>
-    <div class="cta-row"><button class="btn btn-coral" type="submit">Save website</button><a class="btn btn-outline" href="index.html" target="_blank" rel="noopener">View website</a></div></form>`;
+    <div class="cta-row"><button class="btn btn-coral" type="submit">Save website</button><a class="btn btn-outline" href="./" target="_blank" rel="noopener">View website</a></div></form>`;
   $("#webForm").addEventListener("submit", async (ev) => {
     ev.preventDefault(); const f = ev.target; formError(f, "");
     const today = istDay(), lines = $("#w_hol").value.split(/\n+/).map((x) => x.trim()).filter(Boolean), holidays = [];

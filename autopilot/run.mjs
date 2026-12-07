@@ -25,7 +25,7 @@ const DEFAULTS = { enabled: true, expireMembers: true, closeSession: true, grace
   dataHealth: true, autoFix: true, sealLog: true, absenceAlerts: true, absenceDays: 10, staleApplications: true, weeklyReport: true, monthlyReport: true, push: true,
   ai: true, aiLanguage: "both", trendAlerts: true };
 const BATCHES = ["Morning 6:00 AM", "Morning 6:40 AM", "Morning 7:20 AM", "Evening 4:00 PM", "Evening 4:40 PM", "Evening 5:20 PM", "Night 8:00 PM"];
-const SITE = process.env.SITE_URL || "https://raja2025-tech.github.io/Dreamer-Swimming-Foundation/";   // set the SITE_URL repository variable after moving to the custom domain
+const SITE = process.env.SITE_URL || "https://dreamerswimmingfoundation.org/";
 
 // ---------- connect
 const emulator = !!process.env.FIRESTORE_EMULATOR_HOST;
@@ -68,13 +68,34 @@ async function job(name, on, fn) {
 }
 
 
+
+// ---------- how a message looks as a phone notification (same layout for admins, trainers and students)
+const KIND_ICON = { summary: "🗓️", report: "📊", health: "⚠️", absent: "💙", stale: "📝", message: "✉️", parents_meeting: "👪", trainers_meeting: "🧑‍🏫", reminder: "⏰", fee: "💳", renewal: "🔔", birthday: "🎂" };
+const KIND_NAME = { summary: "Daily summary", report: "Report", health: "Data health", absent: "We miss you", stale: "Admission", message: "Message", parents_meeting: "Parents' meeting", trainers_meeting: "Trainers' meeting", reminder: "Reminder", fee: "Fee reminder", renewal: "Renewal", birthday: "Birthday" };
+const AUD_NAME = { admins: "Admins", staff: "Trainers & staff", students: "All students", student: "For you", everyone: "Everyone" };
+function pushLayout(m) {
+  const who = m.audience === "batch" ? `${m.batch || ""} batch` : AUD_NAME[m.audience] || "";
+  const head = [KIND_NAME[m.kind] || "Message", who].filter(Boolean).join(" · ");
+  const meet = m.meetDate ? `📅 ${nice(m.meetDate)}${m.meetTime ? " · " + m.meetTime : ""}${m.place ? " · " + m.place : ""}` : "";
+  const lines = String(m.body || "").split("\n").map((l) => l.trim().replace(/^[•*·-]\s+/, "")).filter((l) => l && !/^[—–-]+$/.test(l));
+  const shown = lines.slice(0, 5);
+  const body = [head, meet, ...shown].filter(Boolean).join("\n") + (lines.length > shown.length ? "\n… open the portal for the full message" : "");
+  const title = `${KIND_ICON[m.kind] || "✉️"} ${String(m.title || "Dreamer Swimming Foundation").replace(/\s+/g, " ").trim()}`;
+  return { title: title.slice(0, 80), body: body.slice(0, 300) };
+}
+
 // ---------- phone notifications: deliver every message that hasn't been pushed yet
 async function deliverPush() {
   const since = Timestamp.fromDate(new Date(Math.min(now.getTime(), Date.now()) - 3 * 86400000));   // messages are stamped with the real clock
   const snap = await db.collection("messages").where("at", ">=", since).get();
   const todo = snap.docs.filter((d) => !d.data().pushed);
   if (!todo.length) return { messages: 0, sent: 0 };
-  const tokens = (await db.collection("pushTokens").get()).docs.map((d) => Object.assign({ ref: d.ref }, d.data()));
+  // phones that signed up on an old web address (before the move to the custom domain) are dropped;
+  // the portal signs them up again on the current address the next time they open it
+  const here = (process.env.PUSH_ORIGINS || "https://dreamerswimmingfoundation.org,https://www.dreamerswimmingfoundation.org").split(",").map((x) => x.trim()).filter(Boolean);
+  const allTok = (await db.collection("pushTokens").get()).docs.map((d) => Object.assign({ ref: d.ref }, d.data()));
+  for (const t of allTok.filter((x) => !here.includes(x.origin))) await t.ref.delete();
+  const tokens = allTok.filter((x) => here.includes(x.origin));
   if (!tokens.length) { await Promise.all(todo.map((d) => d.ref.update({ pushed: true, pushCount: 0 }))); return { messages: todo.length, sent: 0 }; }
   const studs = Object.fromEntries((await db.collection("students").get()).docs.map((d) => [d.id, d.data()]));
   const staffDocs = Object.fromEntries((await db.collection("staff").get()).docs.map((d) => [d.id, d.data()]));
@@ -96,16 +117,15 @@ async function deliverPush() {
   const dead = new Set();
   for (const d of todo) {
     const m = d.data(), to = tokens.filter((t) => !dead.has(t.token) && wants(m, t));
-    const url = ["staff", "admins"].includes(m.audience) ? "admin.html" : "student.html";
-    const data = { title: String(m.title || "Dreamer Swimming Foundation").slice(0, 80), body: String(m.body || "").slice(0, 200), url, tag: d.id.slice(0, 60) };
+    const look = pushLayout(m);
     if (messaging && to.length) {
       for (let i = 0; i < to.length; i += 500) {
         const part = to.slice(i, i + 500);
-        const res = await messaging.sendEach(part.map((t) => ({ token: t.token, data, webpush: { headers: { Urgency: "high", TTL: "86400" } } })));
+        const res = await messaging.sendEach(part.map((t) => ({ token: t.token, data: Object.assign({ url: isStaff(t) ? "admin" : "student", tag: d.id.slice(0, 60) }, look), webpush: { headers: { Urgency: "high", TTL: "86400" } } })));
         res.responses.forEach((r, k) => { if (r.success) sent++; else if (/registration-token-not-registered|invalid-argument|invalid-registration-token/.test((r.error && r.error.code) || "")) dead.add(part[k].token); });
       }
     } else sent += to.length;   // emulator: count who would receive it
-    await d.ref.update({ pushed: true, pushCount: to.length, pushedAt: FieldValue.serverTimestamp() });
+    await d.ref.update({ pushed: true, pushCount: to.length, pushedAt: FieldValue.serverTimestamp(), pushTitle: look.title, pushBody: look.body });
   }
   for (const t of tokens.filter((x) => dead.has(x.token))) await t.ref.delete();
   return { messages: todo.length, sent, removedDevices: dead.size };
@@ -355,14 +375,15 @@ await job("Stale applications", cfg.staleApplications, async () => {
 // 14. weekly report (Mondays) and monthly accounts (1st of the month) for admins
 const inRange = (p, a, b) => { const d = toDate(p.verifiedAt); return d && istDay(d) >= a && istDay(d) <= b; };
 const byHead = (list) => { const o = {}; list.forEach((p) => Object.entries(p.items || {}).forEach(([k, v]) => (o[k] = (o[k] || 0) + (+v || 0)))); return o; };
-const headLines = (o) => Object.entries(o).map(([k, v]) => `   ${k}: Rs. ${v.toLocaleString("en-IN")}`).join("\n") || "   —";
+const headLines = (o) => Object.entries(o).filter(([, v]) => v > 0).map(([k, v]) => `   ${k}: Rs. ${v.toLocaleString("en-IN")}`).join("\n");
+const nReceipts = (n) => `${n} receipt${n === 1 ? "" : "s"}`;
 await job("Weekly report", cfg.weeklyReport && new Date(today + "T12:00:00Z").getUTCDay() === 1, async () => {
   const a = addDays(today, -7), b = yesterday;
   pays = pays || await all("payments");
   const ok = pays.filter((p) => p.status === "verified" && inRange(p, a, b)), total = ok.reduce((x, p) => x + (+p.amount || 0), 0);
   const att = await db.collection("attendance").where("day", ">=", a).where("day", "<=", b).get();
   const joined = students.filter((s) => toDate(s.approvedAt) && istDay(toDate(s.approvedAt)) >= a && istDay(toDate(s.approvedAt)) <= b);
-  const body = `Week ${nice(a)} – ${nice(b)}\n\n• Check-ins: ${att.size}\n• New / re-admitted students: ${joined.length}\n• Fees received: Rs. ${total.toLocaleString("en-IN")} (${ok.length} receipt(s))\n${headLines(byHead(ok))}\n• Active students now: ${students.filter((s) => s.status === "active").length}`;
+  const body = `Week ${nice(a)} – ${nice(b)}\n\n• Check-ins: ${att.size}\n• New / re-admitted students: ${joined.length}\n• Fees received: Rs. ${total.toLocaleString("en-IN")} (${nReceipts(ok.length)})${headLines(byHead(ok)) ? "\n" + headLines(byHead(ok)) : ""}\n• Active students now: ${students.filter((s) => s.status === "active").length}`;
   if (await sendOnce(`auto_week_${today}`, { kind: "report", audience: "admins", title: `Weekly report: ${att.size} check-ins, Rs. ${total.toLocaleString("en-IN")} received`, body })) {
     staff.filter((x) => x.active && x.role === "admin").forEach((x) => mails.push({ to: x.id, subject: "Weekly report — Dreamer Swimming Foundation", text: body }));
     say("Sent the weekly report to admins.");
@@ -374,8 +395,8 @@ await job("Monthly accounts", cfg.monthlyReport && today.slice(8, 10) === "01", 
   const ok = pays.filter((p) => p.status === "verified" && inRange(p, a, b)), voided = pays.filter((p) => p.status === "void" && toDate(p.voidAt) && istDay(toDate(p.voidAt)) >= a && istDay(toDate(p.voidAt)) <= b);
   const nums = ok.map((p) => +p.billNo).filter(Boolean).sort((x, y) => x - y), total = ok.reduce((x, p) => x + (+p.amount || 0), 0);
   const upi = ok.filter((p) => p.method === "upi").reduce((x, p) => x + (+p.amount || 0), 0);
-  const body = `Accounts for ${label}\n\n• Receipts: ${ok.length}${nums.length ? ` (Bill No. ${nums[0]} to ${nums[nums.length - 1]})` : ""}\n• Total received: Rs. ${total.toLocaleString("en-IN")} (UPI Rs. ${upi.toLocaleString("en-IN")}, cash Rs. ${(total - upi).toLocaleString("en-IN")})\n${headLines(byHead(ok))}\n• Cancelled receipts: ${voided.length}${voided.length ? " — " + voided.map((p) => `No. ${p.billNo}: ${p.voidReason || ""}`).join("; ") : ""}\n\nDownload the full list from Staff portal → Payments → Export CSV for the auditor.`;
-  if (await sendOnce(`auto_month_${a.slice(0, 7)}`, { kind: "report", audience: "admins", title: `${label}: Rs. ${total.toLocaleString("en-IN")} received in ${ok.length} receipt(s)`, body })) {
+  const body = `Accounts for ${label}\n\n• Receipts: ${ok.length}${nums.length ? ` (Bill No. ${nums[0]} to ${nums[nums.length - 1]})` : ""}\n• Total received: Rs. ${total.toLocaleString("en-IN")} (UPI Rs. ${upi.toLocaleString("en-IN")}, cash Rs. ${(total - upi).toLocaleString("en-IN")})${headLines(byHead(ok)) ? "\n" + headLines(byHead(ok)) : ""}\n• Cancelled receipts: ${voided.length}${voided.length ? " — " + voided.map((p) => `No. ${p.billNo}: ${p.voidReason || ""}`).join("; ") : ""}\n\nDownload the full list from Staff portal → Payments → Export CSV for the auditor.`;
+  if (await sendOnce(`auto_month_${a.slice(0, 7)}`, { kind: "report", audience: "admins", title: `${label}: Rs. ${total.toLocaleString("en-IN")} received in ${nReceipts(ok.length)}`, body })) {
     staff.filter((x) => x.active && x.role === "admin").forEach((x) => mails.push({ to: x.id, subject: `Accounts for ${label} — Dreamer Swimming Foundation`, text: body }));
     say(`Sent the ${label} accounts summary to admins.`);
   }
@@ -455,7 +476,7 @@ await job("Daily summary", cfg.dailySummary, async () => {
     deletionRequests: students.filter((s) => s.deleteRequested).length,
     healthItems: health.length,
   };
-  const text = `Good morning! Here is today's summary (${nice(today)}):\n\n• New applications / re-admissions waiting: ${summary.applications}\n• Payments to check: ${summary.paymentsToCheck}\n• Students who came yesterday: ${summary.attendanceYesterday}\n• Active students: ${summary.activeStudents}\n${summary.deletionRequests ? `• Data deletion requests: ${summary.deletionRequests} (please handle within 30 days)\n` : ""}\n${health.length ? `Needs a look (${health.length}):\n${health.slice(0, 10).map((h) => (h.level === "error" ? "⛔ " : "⚠️ ") + h.text).join("\n")}\n\n` : ""}${trends.length ? `Trends:\n${trends.map((t) => "• " + t).join("\n")}\n\n` : ""}${aiOut ? `✨ AI insights:\n${aiOut.text}\n\n` : ""}What Autopilot did today:\n${actions.length ? actions.map((a) => "• " + a).join("\n") : "• Nothing needed today."}\n\nOpen the Staff portal: ${SITE}admin.html`;
+  const text = `Good morning! Here is today's summary (${nice(today)}):\n\n• New applications / re-admissions waiting: ${summary.applications}\n• Payments to check: ${summary.paymentsToCheck}\n• Students who came yesterday: ${summary.attendanceYesterday}\n• Active students: ${summary.activeStudents}\n${summary.deletionRequests ? `• Data deletion requests: ${summary.deletionRequests} (please handle within 30 days)\n` : ""}\n${health.length ? `Needs a look (${health.length}):\n${health.slice(0, 10).map((h) => (h.level === "error" ? "⛔ " : "⚠️ ") + h.text).join("\n")}\n\n` : ""}${trends.length ? `Trends:\n${trends.map((t) => "• " + t).join("\n")}\n\n` : ""}${aiOut ? `✨ AI insights:\n${aiOut.text}\n\n` : ""}What Autopilot did today:\n${actions.length ? actions.map((a) => "• " + a).join("\n") : "• Nothing needed today."}\n\nOpen the Staff portal: ${SITE}admin`;
   if (summary.applications || summary.paymentsToCheck || health.length || summary.deletionRequests)
     await sendOnce(`auto_summary_${today}`, { kind: "summary", audience: "admins", title: `Today: ${summary.applications} application(s), ${summary.paymentsToCheck} payment(s) to check${health.length ? `, ${health.length} data item(s)` : ""}`, body: text.slice(0, 1900) });
   staff.filter((x) => x.active && x.role === "admin").forEach((a) => mails.push({ to: a.id, subject: `Daily summary — ${summary.applications} applications, ${summary.paymentsToCheck} payments to check`, text }));

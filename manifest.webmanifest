@@ -2,7 +2,7 @@
   "name": "Dreamer Swimming Foundation",
   "short_name": "DSF",
   "description": "Swimming, first aid and lifeguard training in Barasat. Student portal, attendance and notices.",
-  "start_url": "./student.html",
+  "start_url": "./student",
   "scope": "./",
   "display": "standalone",
   "background_color": "#04222E",
@@ -13,8 +13,8 @@
     { "src": "assets/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
   "shortcuts": [
-    { "name": "Student portal", "url": "./student.html" },
-    { "name": "Notice Board", "url": "./notices.html" },
-    { "name": "Batch timings", "url": "./index.html#schedule" }
+    { "name": "Student portal", "url": "./student" },
+    { "name": "Notice Board", "url": "./notices" },
+    { "name": "Batch timings", "url": "./#schedule" }
   ]
 }
