@@ -9,10 +9,11 @@ const FBC = CFG.firebase || {};
 const root = document.getElementById("app");
 const KIND = root ? root.dataset.portal : "";
 
-const APP_VERSION = "3.2.0";
+const APP_VERSION = "3.2.1";
 // addresses the site used before dreamerswimmingfoundation.org (printed QR posters still point there)
 const OLD_ORIGINS = ["https://raja2025-tech.github.io", "https://dreamerswimmingfoundation.github.io"];
 const CHANGELOG = [
+  ["3.2.1", "AI insights wait and retry when Google Gemini is busy, then try a lighter model; a busy Gemini no longer marks Autopilot as failed."],
   ["3.2.0", "New address dreamerswimmingfoundation.org with clean page addresses (no .html), clearer phone notifications for students, trainers and admins, old QR posters keep working."],
   ["3.1.0", "Dates as DD/MM/YYYY everywhere, serial numbers in lists, payment and attendance filters with an attendance register, settings folded by default, clear past sessions, monthly subscription off by default, AI insights from Autopilot."],
   ["3.0.0", "Audit-ready records: receipts are cancelled, never deleted; every change keeps its old version; daily sealed activity log. Smarter Autopilot with data-health checks and phone notifications."],
@@ -2515,7 +2516,7 @@ async function settingsBoard(box, fees) {
     tile("admissions", "📝", "Admissions", A.portal.admissionsOpen ? "Open" : "Closed", A.portal.admissionsOpen ? "ok" : "muted"),
     tile("attendance", "📍", "QR check-in", A.portal.checkinOpen ? "On" : "Off", A.portal.checkinOpen ? "ok" : "muted"),
     tile("payments", "💳", "Fees", fees && fees.admission ? `₹${Number(fees.admission).toLocaleString("en-IN")}${A.portal.monthlySub ? ` · ₹${fees.monthly || "—"}/month` : " · no monthly"}` : "Not set", fees && fees.admission ? "ok" : "warn"),
-    tile("autopilot", "✨", "AI insights", ap.status && ap.status.ai && ap.status.ai.text ? "On" : ap.cfg && ap.cfg.ai === false ? "Off" : "Not connected", ap.status && ap.status.ai && ap.status.ai.text ? "ok" : "muted"),
+    tile("autopilot", "✨", "AI insights", ap.cfg && ap.cfg.ai === false ? "Off" : ap.status && (ap.status.aiKey || (ap.status.ai && ap.status.ai.text)) ? (ap.status.aiNote && !(ap.status.ai && ap.status.ai.text) ? "Waiting for Gemini" : "On") : "Not connected", ap.cfg && ap.cfg.ai === false ? "muted" : ap.status && (ap.status.aiKey || (ap.status.ai && ap.status.ai.text)) ? "ok" : "muted"),
     tile("notifications", "🔔", "Phone alerts", pushConfigured() ? "Ready" : "Not set up", pushConfigured() ? "ok" : "warn"),
   ].join("");
   $$("[data-jump]", box).forEach((a) => (a.onclick = (e) => { e.preventDefault(); const t = $(a.getAttribute("href")); if (t) { if (t.classList.contains("collapsed")) { const tb = t.querySelector(".sec-toggle"); if (tb) tb.click(); else t.classList.remove("collapsed"); } t.scrollIntoView({ behavior: "smooth", block: "start" }); } }));
@@ -2653,7 +2654,7 @@ async function autopilotSection(box) {
         ${sw("weeklyReport", "Weekly report (Mondays)", "Check-ins, new students and fees received last week, for admins.")}
         ${sw("monthlyReport", "Monthly accounts (1st of the month)", "Receipts, bill-number range, fee-head totals and cancelled receipts — ready for the auditor.")}
         ${sw("trendAlerts", "Spot unusual trends", "Warns when attendance or fee collection drops sharply compared with the week or month before.")}
-        ${sw("ai", "✨ AI insights (Google Gemini)", `A short daily analysis and suggestions for the office, from totals only — no names or phone numbers leave the system. ${status && status.ai && status.ai.text ? `<b class="ok-t">Connected</b>` : `Needs the free <code>GEMINI_API_KEY</code> secret (see setup below).`}`, `<span class="inline-num">Language <select id="ap_lang"><option value="both"${cfg.aiLanguage === "both" ? " selected" : ""}>English + বাংলা</option><option value="en"${cfg.aiLanguage === "en" ? " selected" : ""}>English</option><option value="bn"${cfg.aiLanguage === "bn" ? " selected" : ""}>বাংলা</option></select></span>`)}
+        ${sw("ai", "✨ AI insights (Google Gemini)", `A short daily analysis and suggestions for the office, from totals only — no names or phone numbers leave the system. ${status && (status.aiKey || (status.ai && status.ai.text)) ? `<b class="ok-t">Connected</b>${status.aiNote ? ` <small>· ${esc(status.aiNote)}</small>` : ""}` : `Needs the free <code>GEMINI_API_KEY</code> secret (see setup below).`}`, `<span class="inline-num">Language <select id="ap_lang"><option value="both"${cfg.aiLanguage === "both" ? " selected" : ""}>English + বাংলা</option><option value="en"${cfg.aiLanguage === "en" ? " selected" : ""}>English</option><option value="bn"${cfg.aiLanguage === "bn" ? " selected" : ""}>বাংলা</option></select></span>`)}
         ${sw("push", "Phone notifications", "Every reminder, notice and meeting also pops up on phones that turned on notifications (checked every 15 minutes).")}
         ${sw("dailySummary", "Daily summary for admins", "New applications, payments to check and yesterday's attendance, in the Activity log and by email.")}
         ${sw("email", "Also send emails", "Needs the email step in the setup guide. Students get reminders at their Google email.")}
@@ -2666,7 +2667,7 @@ async function autopilotSection(box) {
       <li>GitHub → <b>Actions</b> tab → <b>Autopilot</b> → <b>Run workflow</b>. After a minute this box shows <b>Working</b>.</li>
       <li>Optional email: add two more secrets, <code>SMTP_USER</code> (a Gmail address) and <code>SMTP_PASS</code> (a Gmail <i>app password</i>).</li></ol>
       <p class="form-note">The README in the repository has the same steps with pictures of where to click.</p></details>`}
-    ${status && !(status.ai && status.ai.text) ? `<details class="ap-setup"><summary><b>Turn on ✨ AI insights (free, 3 minutes)</b></summary><ol class="steps">
+    ${status && !status.aiKey && !(status.ai && status.ai.text) ? `<details class="ap-setup"><summary><b>Turn on ✨ AI insights (free, 3 minutes)</b></summary><ol class="steps">
       <li>Open <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio → API keys</a> with the office Google account and tap <b>Create API key</b>.</li>
       <li>GitHub → repository → <b>Settings → Secrets and variables → Actions → New repository secret</b>. Name: <code>GEMINI_API_KEY</code>. Value: the key. Save.</li>
       <li>Next morning's run (or <b>Actions → Autopilot → Run workflow</b>) adds the AI insights card to the Overview.</li></ol>

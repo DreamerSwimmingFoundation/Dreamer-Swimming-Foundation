@@ -108,13 +108,14 @@ await set("pushTokens/t_old", { token: "tokOld", uid: "s_ok", email: "s_ok@x.com
 await set("messages/n1", { kind: "message", audience: "students", title: "Pool closed Friday", by: "admin@gmail.com", at: ago(0.05) });
 // a stand-in for the Gemini API that records exactly what Autopilot sends
 const { createServer } = await import("node:http");
-let aiReq = "";
-const gem = createServer((req, res) => { let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => { aiReq = req.url + "\n" + JSON.stringify(req.headers) + "\n" + b; res.setHeader("Content-Type", "application/json"); res.end(JSON.stringify({ modelVersion: "gemini-test", candidates: [{ content: { parts: [{ text: "- Morning 6:00 AM is the busiest batch.\n- Verify the waiting payment today." }] } }] })); }); });
+let aiReq = "", gemMode = "busyOnce", gemCalls = 0; const gemUrls = [];
+const gem = createServer((req, res) => { let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => { gemCalls++; gemUrls.push(req.url); aiReq = req.url + "\n" + JSON.stringify(req.headers) + "\n" + b; res.setHeader("Content-Type", "application/json");
+  if (gemMode === "busy" || (gemMode === "busyOnce" && gemCalls === 1)) { res.statusCode = 503; return res.end(JSON.stringify({ error: { code: 503, message: "This model is currently experiencing high demand.", status: "UNAVAILABLE" } })); } res.end(JSON.stringify({ modelVersion: "gemini-test", candidates: [{ content: { parts: [{ text: "- Morning 6:00 AM is the busiest batch.\n- Verify the waiting payment today." }] } }] })); }); });
 await new Promise((r) => gem.listen(8099, "127.0.0.1", r));
 let log3 = "";
 // asynchronous, so the stand-in AI server in this process can answer while Autopilot runs
 const { execFile } = await import("node:child_process"), { promisify } = await import("node:util");
-const run2 = async (args = []) => { try { return (await promisify(execFile)("node", ["autopilot/run.mjs", ...args], { env: Object.assign({}, process.env, { AUTOPILOT_NOW: N2.toISOString(), GEMINI_API_KEY: "test-key", GEMINI_ENDPOINT: "http://127.0.0.1:8099" }), encoding: "utf8" })).stdout; } catch (e) { e.stdout = e.stdout || ""; throw e; } };
+const run2 = async (args = [], extra = {}) => { try { return (await promisify(execFile)("node", ["autopilot/run.mjs", ...args], { env: Object.assign({}, process.env, { AUTOPILOT_NOW: N2.toISOString(), GEMINI_API_KEY: "test-key", GEMINI_ENDPOINT: "http://127.0.0.1:8099", GEMINI_WAITS: "0,0" }, extra), encoding: "utf8" })).stdout; } catch (e) { e.stdout = e.stdout || ""; throw e; } };
 try { log3 = await run2(); t("advanced Autopilot runs without problems", true); } catch (e) { t("advanced Autopilot runs without problems", false, (e.stdout || "") + (e.stderr || "")); }
 const s2 = await g("autopilot/status"), H = (s2.health || []).map((h) => h.level + ": " + h.text).join("\n");
 t("finds a gap in bill numbers", /Gap in bill numbers: 3 missing/.test(H), H);
@@ -154,6 +155,12 @@ t("PRIVACY: no names, emails or IDs are sent to the AI", aiReq.length > 200 && !
 t("AI insights go into the admins' daily summary", /AI insights/.test((msgs.find((m) => m.id === `auto_summary_${d2(0)}`) || {}).body || ""));
 t("no subscription reminders while monthly subscription is off", !msgs.some((m) => m.kind === "fee"));
 t("trends are recorded", Array.isArray(s2.trends));
+t("Gemini busy once: Autopilot waits and tries again", gemCalls >= 2 && s2.ok === true, `${gemCalls} calls`);
+gemMode = "busy"; gemCalls = 0;
+try { await run2([], { AUTOPILOT_FORCE: "1" }); } catch (e) { t("a busy Gemini doesn't fail the run", false, String(e.stdout || e)); }
+const s3 = await g("autopilot/status");
+t("Gemini busy all day: not a problem, last insights kept, retried and tried the lighter model", s3.ok === true && /busy/.test(s3.aiNote || "") && /busiest batch/.test((s3.ai || {}).text || "") && gemCalls >= 6 && gemUrls.some((u) => /flash-lite/.test(u)), JSON.stringify({ ok: s3.ok, note: s3.aiNote, gemCalls }));
+t("settings know the AI key is connected", s3.aiKey === true);
 gem.close();
 log1 += "\n--- advanced run ---\n" + log3;
 

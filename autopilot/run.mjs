@@ -425,7 +425,7 @@ await job("Trend alerts", cfg.trendAlerts, async () => {
 });
 
 // 16. ✨ AI insights (Google Gemini). Privacy: ONLY totals are sent — no names, phone numbers, IDs, photos or documents.
-let aiOut = null;
+let aiOut = null, aiNote = "";
 await job("AI insights", cfg.ai && !!process.env.GEMINI_API_KEY, async () => {
   pays = pays || await all("payments");
   const att30 = (await db.collection("attendance").where("day", ">=", addDays(today, -30)).where("day", "<=", yesterday).get()).docs.map((d) => d.data());
@@ -448,19 +448,41 @@ await job("AI insights", cfg.ai && !!process.env.GEMINI_API_KEY, async () => {
   };
   const lang = cfg.aiLanguage === "bn" ? "Bengali (Bangla script)" : cfg.aiLanguage === "en" ? "English" : "English, and then the same points again in Bengali (Bangla script)";
   const prompt = `You are the operations analyst for Dreamer Swimming Foundation, a swimming school in Barasat, India. Using ONLY the JSON facts below, write at most 5 short bullet points for the office: what stands out (attendance patterns, busy or empty batches, money, backlog of applications or payments) and one practical action for each. Be specific with numbers, no greetings, no headings, no markdown symbols other than "- " at the start of each bullet. If everything is normal, say so briefly. Write in ${lang}.\n\nFACTS:\n${JSON.stringify(facts)}`;
-  const model = process.env.GEMINI_MODEL || "gemini-flash-latest";
+  // Google's free tier is sometimes overloaded (503) or rate-limited (429): wait and retry, then try a lighter model.
+  // If it is still busy, keep yesterday's insights — that is not a problem with the school's data.
+  const models = [process.env.GEMINI_MODEL || "gemini-flash-latest"].concat((process.env.GEMINI_FALLBACK || "gemini-flash-lite-latest,gemini-2.5-flash").split(",").map((x) => x.trim()).filter(Boolean));
   const base = process.env.GEMINI_ENDPOINT || "https://generativelanguage.googleapis.com";
-  const res = await fetch(`${base}/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-    method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY },
-    body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: { temperature: 0.4, maxOutputTokens: 900 } }),
-    signal: AbortSignal.timeout(45000),
-  });
-  if (!res.ok) throw new Error(`Gemini answered ${res.status}: ${(await res.text()).slice(0, 200)}`);
-  const j = await res.json();
-  const text = ((j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || []).map((p) => p.text || "").join("").trim();
-  if (!text) throw new Error("Gemini returned no text.");
-  aiOut = { text: text.slice(0, 3000), model: j.modelVersion || model, at: Timestamp.fromDate(now) };
-  say("✨ AI insights written (from totals only).");
+  const waits = (process.env.GEMINI_WAITS || "5,20,45").split(",").map(Number);
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  let last = "";
+  for (const model of [...new Set(models)]) {
+    for (let attempt = 0; attempt <= waits.length; attempt++) {
+      let res;
+      try {
+        res = await fetch(`${base}/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+          method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY },
+          body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: { temperature: 0.4, maxOutputTokens: 900 } }),
+          signal: AbortSignal.timeout(45000),
+        });
+      } catch (e) { last = `network: ${e.message}`; if (attempt < waits.length) { await sleep(waits[attempt] * 1000); continue; } break; }
+      if (res.ok) {
+        const j = await res.json();
+        const text = ((j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || []).map((p) => p.text || "").join("").trim();
+        if (!text) { last = "empty answer"; break; }
+        aiOut = { text: text.slice(0, 3000), model: j.modelVersion || model, at: Timestamp.fromDate(now) };
+        say(`✨ AI insights written (from totals only)${model !== models[0] ? ` using ${model}` : ""}.`);
+        return;
+      }
+      const msg = (await res.text()).slice(0, 160).replace(/\s+/g, " ");
+      last = `${res.status} from ${model}`;
+      if (res.status === 400 || res.status === 401 || res.status === 403) throw new Error(`Gemini refused the request (${res.status}): ${msg} — check the GEMINI_API_KEY secret.`);
+      if (res.status === 404) break;                                               // model not available: try the next one
+      if ([429, 500, 502, 503, 504].includes(res.status) && attempt < waits.length) { const ra = +res.headers.get("retry-after"); await sleep((ra > 0 && ra < 90 ? ra : waits[attempt]) * 1000); continue; }
+      break;
+    }
+  }
+  aiNote = `Google Gemini was busy (${last}); showing the last insights. It tries again with the next run.`;
+  say("✨ AI insights skipped today — Google Gemini was busy. The previous insights stay on the Overview.");
 });
 
 // 17. daily summary for admins
@@ -501,7 +523,7 @@ let pushRes = null;
 await job("Phone notifications", cfg.push, async () => { pushRes = await deliverPush(); if (pushRes.sent) say(`Sent ${pushRes.sent} phone notification(s) for ${pushRes.messages} message(s).`); });
 
 // ---------- status + activity log
-await db.doc("autopilot/status").set({ lastRun: FieldValue.serverTimestamp(), ok: problems.length === 0, today, actions: actions.concat(problems.map((p) => "Problem — " + p)), summary, emails: sent, health, trends, push: pushRes, version: "3.1.0", ai: aiOut || (cfg.ai && process.env.GEMINI_API_KEY ? prev.ai || null : null) });
+await db.doc("autopilot/status").set({ lastRun: FieldValue.serverTimestamp(), ok: problems.length === 0, today, actions: actions.concat(problems.map((p) => "Problem — " + p)), summary, emails: sent, health, trends, push: pushRes, version: "3.2.1", ai: aiOut || (cfg.ai && process.env.GEMINI_API_KEY ? prev.ai || null : null), aiKey: !!process.env.GEMINI_API_KEY, aiNote });
 await db.collection("audit").add({ at: FieldValue.serverTimestamp(), by: "autopilot", action: "Autopilot run", target: `${actions.length} action(s)`, detail: (actions.concat(problems)).join(" | ").slice(0, 300) });
 console.log(problems.length ? `Finished with ${problems.length} problem(s).` : "Finished.");
 process.exit(problems.length ? 1 : 0);
