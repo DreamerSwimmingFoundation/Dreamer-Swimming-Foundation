@@ -1298,3 +1298,8 @@ a.site-banner:hover{ text-decoration:underline; }
 .msg-list{ margin:4px 0 6px; padding-left:20px; }
 .msg-list li{ margin:2px 0; }
 .msg-list{ list-style:disc; }
+
+/* v18: e-mail + Facebook in the footer */
+.footer-contact a{ overflow-wrap:anywhere; }
+.footer-social{ display:inline-flex; align-items:center; gap:6px; }
+.footer-social svg{ flex:0 0 auto; }

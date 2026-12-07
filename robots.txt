@@ -1,0 +1,6 @@
+# Dreamer Swimming Foundation
+# Portal pages carry a noindex tag, so they are left crawlable for Google to read it.
+User-agent: *
+Allow: /
+
+Sitemap: https://dreamerswimmingfoundation.org/sitemap.xml
