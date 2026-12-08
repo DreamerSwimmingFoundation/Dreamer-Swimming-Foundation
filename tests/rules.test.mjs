@@ -186,7 +186,10 @@ await t("a student can download their own attendance", () => assertSucceeds(getD
 await t("a student can list their own payments", () => assertSucceeds(getDocs(query(collection(STU(), "payments"), where("uid", "==", "stu1")))));
 
 // ---------- audit rules (v3): receipts are never deleted, history is permanent, seals and push tokens
-await t("a payment can't be deleted, even by an admin", () => assertFails(deleteDoc(doc(ADM(), "payments/upi_431234567890"))));
+await t("once live, a payment can't be deleted, even by an admin", async () => {
+  await env.withSecurityRulesDisabled((c) => updateDoc(doc(c.firestore(), "settings/portal"), { liveSince: new Date() }));
+  await assertFails(deleteDoc(doc(ADM(), "payments/upi_431234567890")));
+});
 await t("admin can cancel a receipt (void with reason)", () => assertSucceeds(updateDoc(doc(ADM(), "payments/upi_431234567890"), { status: "void", voidReason: "Entered twice", voidBy: "admin@gmail.com", voidAt: serverTimestamp() })));
 const HIST = (o = {}) => Object.assign({ at: serverTimestamp(), by: "admin@gmail.com", changes: { status: { from: "verified", to: "void" } }, reason: "Entered twice", version: "3.0.0" }, o);
 await t("staff change history can be written in your own name", () => assertSucceeds(setDoc(doc(ADM(), "payments/upi_431234567890/history/h1"), HIST())));
@@ -267,6 +270,40 @@ await t("admin issues a joining letter", () => assertSucceeds(setDoc(doc(ADM(), 
 await t("issued letters can't be edited or deleted", async () => { await assertFails(updateDoc(doc(ADM(), "staff_letters/l1"), { ref: "X" })); await assertFails(deleteDoc(doc(ADM(), "staff_letters/l1"))); });
 await t("trainers can't issue letters", () => assertFails(setDoc(doc(TRN(), "staff_letters/l2"), Object.assign({}, LET, { by: "coach@gmail.com" }))));
 await t("a letter must be a known kind", () => assertFails(setDoc(doc(ADM(), "staff_letters/l3"), Object.assign({}, LET, { kind: "termination" }))));
+
+// ---------- v3.4: batches, batch requests, trainer attendance, test payments
+await t("the go-live date can't be removed", () => assertFails(setDoc(doc(ADM(), "settings/portal"), { admissionsOpen: true })));
+await t("the go-live date can't be changed", () => assertFails(updateDoc(doc(ADM(), "settings/portal"), { liveSince: serverTimestamp() })));
+await t("other portal settings still save after going live", () => assertSucceeds(setDoc(doc(ADM(), "settings/portal"), { admissionsOpen: true }, { merge: true })));
+await t("before going live, test payments can be deleted", async () => {
+  await env.withSecurityRulesDisabled(async (c) => { const d = c.firestore(); await setDoc(doc(d, "settings/portal"), { admissionsOpen: true, checkinOpen: true, trainersPublish: true }); await setDoc(doc(d, "payments/test1"), { uid: "stu1", amount: 5000, status: "pending" }); await setDoc(doc(d, "payments/test1/history/h1"), { at: new Date(), by: "admin@gmail.com" }); });
+  await assertFails(deleteDoc(doc(ADM(), "payments/test1/history/h1")));   // history only after its payment is gone
+  await assertSucceeds(deleteDoc(doc(ADM(), "payments/test1")));
+  await assertSucceeds(deleteDoc(doc(ADM(), "payments/test1/history/h1")));
+});
+await t("trainers can't delete test payments", async () => { await env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), "payments/test2"), { uid: "stu1", amount: 1, status: "pending" })); await assertFails(deleteDoc(doc(TRN(), "payments/test2"))); });
+await t("admin can go live", () => assertSucceeds(setDoc(doc(ADM(), "settings/portal"), { liveSince: serverTimestamp() }, { merge: true })));
+await t("after going live, test payments can't be deleted", () => assertFails(deleteDoc(doc(ADM(), "payments/test2"))));
+await t("admin saves batches with limits and trainers", () => assertSucceeds(setDoc(doc(ADM(), "settings/batches"), { list: [{ name: "Morning 6:00 AM", cap: 20, trainers: ["coach@gmail.com"] }], by: "admin@gmail.com", at: serverTimestamp() })));
+await t("trainers can't change batches", () => assertFails(setDoc(doc(TRN(), "settings/batches"), { list: [] })));
+await t("students can read the batch list", () => assertSucceeds(getDoc(doc(STU(), "settings/batches"))));
+await t("an active student can ask to change batch", () => assertSucceeds(updateDoc(doc(STU(), "students/stu1"), { batchReq: "Night 8:00 PM", batchReqNote: "school", batchReqAt: serverTimestamp(), updatedAt: serverTimestamp() })));
+await t("a student can't move themself to another batch", () => assertFails(updateDoc(doc(STU(), "students/stu1"), { batch: "Night 8:00 PM", batchReq: "", batchReqAt: serverTimestamp(), updatedAt: serverTimestamp() })));
+await t("an applicant can't use the batch request", () => assertFails(updateDoc(doc(OLD(), "students/old1"), { batchReq: "Night 8:00 PM", batchReqAt: serverTimestamp(), updatedAt: serverTimestamp() })));
+await env.withSecurityRulesDisabled(async (c) => { const d = c.firestore(); await setDoc(doc(d, "kiosk/current"), { code: "abcdefghjkmnpqrstu", at: new Date() }); await updateDoc(doc(d, "settings/portal"), { checkinOpen: true }); await updateDoc(doc(d, "public/site"), { holidayDates: [] }).catch(() => {}); });
+const SATT = (o = {}) => Object.assign({ mail: "coach@gmail.com", name: "Coach", day: TODAY, code: "abcdefghjkmnpqrstu", at: serverTimestamp(), lat: 22.72586, lng: 88.47626, acc: 6, method: "qr" }, o);
+await t("a trainer checks in with the QR at the pool", () => assertSucceeds(setDoc(doc(TRN(), "staff_attendance/coach@gmail.com_" + TODAY), SATT())));
+await t("a trainer can see their own check-in", () => assertSucceeds(getDoc(doc(TRN(), "staff_attendance/coach@gmail.com_" + TODAY))));
+await t("a trainer can list their own attendance", () => assertSucceeds(getDocs(query(collection(TRN(), "staff_attendance"), where("mail", "==", "coach@gmail.com")))));
+await t("a trainer can't list everyone's attendance", () => assertFails(getDocs(collection(TRN(), "staff_attendance"))));
+await t("a trainer can't check in 50 m away", () => assertFails(setDoc(doc(TRN(), "staff_attendance/coach@gmail.com_" + YEST), SATT({ day: YEST, lat: 22.7263 }))));
+await t("a trainer can't check in for someone else", () => assertFails(setDoc(doc(TRN(), "staff_attendance/admin@gmail.com_" + TODAY), SATT({ mail: "admin@gmail.com" }))));
+await t("a trainer can't check in with a wrong code", () => assertFails(setDoc(doc(as("t2", "coach@gmail.com"), "staff_attendance/coach@gmail.com_" + YEST), SATT({ day: YEST, code: "wrongwrongwrongwr" }))));
+await t("students can't use staff check-in", () => assertFails(setDoc(doc(STU(), "staff_attendance/kid@gmail.com_" + TODAY), SATT({ mail: "kid@gmail.com" }))));
+await t("admin marks a trainer present by hand", () => assertSucceeds(setDoc(doc(ADM(), "staff_attendance/coach@gmail.com_" + YEST), { mail: "coach@gmail.com", name: "Coach", day: YEST, at: serverTimestamp(), method: "manual", markedBy: "admin@gmail.com" })));
+await t("…but not for a future day", () => { const tm = istDay(new Date(Date.now() + 2 * 86400000)); return assertFails(setDoc(doc(ADM(), "staff_attendance/coach@gmail.com_" + tm), { mail: "coach@gmail.com", name: "Coach", day: tm, at: serverTimestamp(), method: "manual", markedBy: "admin@gmail.com" })); });
+await t("trainers can't mark themselves by hand", () => assertFails(setDoc(doc(TRN(), "staff_attendance/coach@gmail.com_" + YEST + "x"), { mail: "coach@gmail.com", name: "Coach", day: YEST, at: serverTimestamp(), method: "manual", markedBy: "coach@gmail.com" })));
+await t("admin can read all trainer attendance", () => assertSucceeds(getDocs(collection(ADM(), "staff_attendance"))));
 
 await env.cleanup();
 const fails = results.filter((r) => r[0] === "FAIL");

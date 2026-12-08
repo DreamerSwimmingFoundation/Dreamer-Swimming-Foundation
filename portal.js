@@ -46,11 +46,9 @@ const PROGRAMS = ["Novice Training", "Semi-Advance Training", "Advance Training"
 const LEVELS = PROGRAMS.slice(0, 4);
 const BATCHES = ["Morning 6:00 AM", "Morning 6:40 AM", "Morning 7:20 AM", "Evening 4:00 PM", "Evening 4:40 PM",
   "Evening 5:20 PM", "Night 8:00 PM"];
-// batch packages (Settings → Payments): each has its own fees and batch times; these are used until the office saves its own
-const DEFAULT_PACKAGES = [
-  { name: "3 days a week", days: 3, batches: ["Tue · Thu · Sat — Morning 7:20 AM", "Sunday — Morning 6:00 AM"] },
-  { name: "5 days a week", days: 5, batches: BATCHES.slice() },
-];
+const BUILTIN_BATCHES = BATCHES.slice();
+// batch packages (Settings → Payments): a name and its own fees; these are used until the office saves its own
+const DEFAULT_PACKAGES = [{ name: "3 days a week", days: 3 }, { name: "5 days a week", days: 5 }];
 function pkgList(fees) {
   const f = fees || {};
   if (Array.isArray(f.packages) && f.packages.length) return f.packages.filter((x) => x && x.name);
@@ -59,9 +57,40 @@ function pkgList(fees) {
 const pkgOf = (fees, name) => pkgList(fees).find((x) => x.name === name) || null;
 // what a student pays: their package's fee, else the general fee
 function feeFor(fees, pkgName, kind) { const k = pkgOf(fees, pkgName); return (k && +k[kind] > 0 ? +k[kind] : +((fees || {})[kind]) || 0) || null; }
-// every batch the office uses (built-in + package batch times), so filters and messages list them all
-function syncBatches(fees) { pkgList(fees).forEach((k) => (k.batches || []).forEach((b) => { if (b && !BATCHES.includes(b)) BATCHES.push(b); })); }
-const pkgBatches = (fees, name) => { const k = pkgOf(fees, name); return k && k.batches && k.batches.length ? k.batches : BATCHES; };
+// ---------- batches (Staff portal → Batches): each batch time has a limit (20 by default) and its trainers
+const BATCH_CAP = 20;
+let BATCH_CFG = null;
+function defaultBatchCfg(fees) {
+  const names = BUILTIN_BATCHES.slice();
+  pkgList(fees).forEach((k) => (k.batches || []).forEach((b) => { if (b && !names.includes(b)) names.push(b); }));   // batch times saved with packages in 3.3
+  return names.map((name) => ({ name, cap: BATCH_CAP, trainers: [] }));
+}
+function setBatchCfg(list) {
+  BATCH_CFG = list.filter((b) => b && b.name).map((b) => ({ name: String(b.name), cap: +b.cap > 0 ? Math.round(+b.cap) : BATCH_CAP, trainers: Array.isArray(b.trainers) ? b.trainers : [] }));
+  BATCHES.splice(0, BATCHES.length, ...BATCH_CFG.map((b) => b.name));
+  return BATCH_CFG;
+}
+async function loadBatches(fees) {
+  let d = null;
+  try { const snap = await F.getDoc(F.doc(db, "settings", "batches")); d = snap.exists() ? snap.data() : null; } catch (e) { /* use defaults */ }
+  return setBatchCfg(d && Array.isArray(d.list) && d.list.length ? d.list : defaultBatchCfg(fees));
+}
+function syncBatches(fees) { if (!BATCH_CFG) setBatchCfg(defaultBatchCfg(fees)); }
+const pkgBatches = () => BATCHES;
+const batchInfo = (name) => (BATCH_CFG || []).find((b) => b.name === name) || { name, cap: BATCH_CAP, trainers: [] };
+// how many active students are in each batch (leaving one student out, when moving that student)
+function batchCounts(stl, exceptId) {
+  const c = {}; (stl || []).forEach((x) => { if (x.status === "active" && x.batch && x.id !== exceptId) c[x.batch] = (c[x.batch] || 0) + 1; }); return c;
+}
+// <option>s with "12/20" and full batches switched off (the student's own batch always stays choosable)
+function batchOpts(sel, counts, blank) {
+  const list = BATCHES.slice(); if (sel && !list.includes(sel)) list.push(sel);
+  return (blank ? `<option value="">${esc(blank)}</option>` : "") + list.map((b) => {
+    const n = counts[b] || 0, cap = batchInfo(b).cap, full = n >= cap && b !== sel;
+    return `<option value="${esc(b)}"${b === sel ? " selected" : ""}${full ? " disabled" : ""}>${esc(b)} · ${n}/${cap}${full ? " full" : ""}</option>`;
+  }).join("");
+}
+function batchFull(name, counts) { return !!name && (counts[name] || 0) >= batchInfo(name).cap; }
 const BLOOD = ["A+", "A−", "B+", "B−", "AB+", "AB−", "O+", "O−"];
 const MAG_CATS = ["Programs", "Competitions", "Events", "Magazine"];
 const JSPDF_URL = "vendor/jspdf.umd.min.js";   // self-hosted (no third-party script)
@@ -84,6 +113,11 @@ const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => Array.from(el.querySelectorAll(sel));
 const opts = (list, sel, blank) => (blank ? `<option value="">${esc(blank)}</option>` : "") +
   list.map((o) => `<option${o === sel ? " selected" : ""}>${esc(o)}</option>`).join("");
+// number boxes are plain text boxes (a mouse wheel can't change them); keep only digits as people type
+if (typeof document !== "undefined") document.addEventListener("input", (e) => {
+  const t = e.target;
+  if (t && t.matches && t.matches('input[inputmode="numeric"]:not([type="tel"])')) { const v = t.value.replace(/\D/g, ""); if (v !== t.value) t.value = v; }
+});
 const pad = (n, w = 4) => String(n).padStart(w, "0");
 const istDay = (d = new Date()) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(d);
 const plusMonths = (iso, m) => { const d = new Date(iso + "T12:00:00Z"); d.setUTCMonth(d.getUTCMonth() + (+m || 12)); return d.toISOString().slice(0, 10); };
@@ -395,7 +429,7 @@ async function studentPortal() {
   S.portal = portal; applyPortal(portal);
   [S.session, S.site] = await Promise.all([getSession(portal), getSite()]);
   S.me = snap.exists() ? Object.assign({ id: snap.id }, snap.data()) : null;
-  S.fees = fees; S.staff = staff; syncBatches(fees);
+  S.fees = fees; S.staff = staff; await loadBatches(fees);
   renderStudent();
 }
 
@@ -506,9 +540,7 @@ function pkgOpts(fees, sel) {
     + (sel && !list.some((k) => k.name === sel) ? `<option selected>${esc(sel)}</option>` : "");
 }
 function wirePkgBatch(pkgSel, batchSel, noteEl, fees, blank = "No preference") {
-  if (!pkgSel || !batchSel) return;
-  const cur = batchSel.value, list = pkgBatches(fees, pkgSel.value);
-  batchSel.innerHTML = opts(list, list.includes(cur) ? cur : "", blank) + (cur && !list.includes(cur) && !pkgSel.value ? `<option selected>${esc(cur)}</option>` : "");
+  if (!pkgSel) return;
   if (noteEl) {
     const k = pkgOf(fees, pkgSel.value);
     noteEl.textContent = k ? [+k.admission > 0 ? `Admission ${money(k.admission)}` : "", +k.monthly > 0 ? `${money(k.monthly)} a month` : ""].filter(Boolean).join(" · ") : "";
@@ -618,7 +650,7 @@ function payForm(mode, idPrefix = "p", preset = null) {
   const rows = shownHeads.map((h) => {
     const fixed = (adm && h === "Admission Fees" && admFee) || !!preset;
     return `<div class="head-row"><label for="${idPrefix}_h${HEADS.indexOf(h)}">${esc(h)}${adm && h === "Admission Fees" ? " *" : ""}</label>
-      <span class="rs"><i>₹</i><input id="${idPrefix}_h${HEADS.indexOf(h)}" data-head="${esc(h)}" type="number" min="0" step="1" inputmode="numeric" placeholder="0" value="${esc(preset ? preset.items[h] : def(h))}"${fixed ? " readonly" : ""}></span></div>
+      <span class="rs"><i>₹</i><input id="${idPrefix}_h${HEADS.indexOf(h)}" data-head="${esc(h)}" type="text" inputmode="numeric" autocomplete="off" placeholder="0" value="${esc(preset ? preset.items[h] : def(h))}"${fixed ? " readonly" : ""}></span></div>
       ${h === "Subscription" && !preset ? `<div class="head-row sub-month" id="${idPrefix}_monthWrap" hidden><label for="${idPrefix}_month">Subscription for month</label><input id="${idPrefix}_month" type="month" value="${istDay().slice(0, 7)}"></div>` : ""}`;
   }).join("");
   return `
@@ -820,7 +852,7 @@ function dashboard() {
     <nav class="jump" aria-label="Sections"><a href="#d-today">Today</a><a href="#d-att">Attendance</a><a href="#d-notices">Notices</a><a href="#d-certs">Certificates</a><a href="#payments">Payments</a><a href="#d-profile">My profile</a><a href="#d-privacy">My data</a></nav>
     <section class="id-hero">
       <div class="id-person">${safePhoto(me.photo) ? `<img src="${safePhoto(me.photo)}" alt="" class="avatar-lg">` : ""}
-        <div><p class="eyebrow">Student ID</p><h2>${esc(me.studentId || "—")}</h2><p><b>${esc(me.name)}</b> · ${esc(me.program)}</p><p class="form-note">${esc(me.batch || "Batch to be assigned")} · Valid till ${fmtDate(me.validTill)}</p></div></div>
+        <div><p class="eyebrow">Student ID</p><h2>${esc(me.studentId || "—")}</h2><p><b>${esc(me.name)}</b> · ${esc(me.program)}</p><p class="form-note">${esc([me.package, me.batch || "Batch to be assigned"].filter(Boolean).join(" · "))} · Valid till ${fmtDate(me.validTill)}</p>${me.status === "active" ? `<p class="form-note">${me.batchReq ? `Asked to move to <b>${esc(me.batchReq)}</b> · waiting for the office · ` : ""}<button type="button" class="btn-link" id="batchReq">${me.batchReq ? "Change or cancel request" : "Change batch time"}</button></p>` : ""}</div></div>
       <div class="id-card-wrap"><canvas id="idCanvas" width="1012" height="638" class="id-canvas" aria-label="Your student ID card"></canvas>
         <div class="cta-row"><button class="btn btn-solid btn-sm" id="idDl" type="button">Download ID card</button><button class="btn btn-outline btn-sm" id="idPrint" type="button">Print</button></div></div>
     </section>
@@ -846,6 +878,7 @@ function dashboard() {
 }
 
 async function wireDashboard() {
+  if ($("#batchReq")) $("#batchReq").onclick = () => batchReqDialog(S.me, () => renderStudent());
   if ($("#readmitGo")) $("#readmitGo").onclick = () => renderStudent("readmit");
   wirePushButtons();
   if ($("#readmitCancel")) $("#readmitCancel").onclick = (ev) => busy(ev.currentTarget, "…", () => F.updateDoc(F.doc(db, "students", user.uid), { status: "inactive", updatedAt: F.serverTimestamp() })).then(() => studentPortal()).catch((e) => toast(errText(e), "error"));
@@ -1481,12 +1514,28 @@ async function downloadCertificate(c) {
 // =====================================================================
 //  ATTENDANCE CHECK-IN (attend?c=CODE)
 // =====================================================================
+// best GPS fix within 25 s; resolves as soon as the phone is within the check-in radius
+function locateNear(point) {
+  return new Promise((ok, bad) => {
+    if (!navigator.geolocation) return bad({ code: 0 });
+    let best = null, done = false;
+    const finish = (v, err) => { if (done) return; done = true; navigator.geolocation.clearWatch(w); clearTimeout(t); v ? ok(v) : bad(err); };
+    const w = navigator.geolocation.watchPosition((p) => {
+      const c = { lat: p.coords.latitude, lng: p.coords.longitude, acc: Math.round(p.coords.accuracy || 0) };
+      c.dist = distanceM(c, point);
+      if (!best || c.dist < best.dist) best = c;
+      const live = $("#locLive"); if (live) live.textContent = `About ${Math.round(c.dist)} m from the check-in point (GPS accuracy ±${c.acc} m)`;
+      if (c.dist <= CHECKIN_RADIUS_M) finish(c);
+    }, (e) => { if (e.code === 1 || !best) finish(null, e); }, { enableHighAccuracy: true, maximumAge: 0, timeout: 25000 });
+    const t = setTimeout(() => (best ? finish(best) : finish(null, { code: 3 })), 25000);
+  });
+}
 async function attendPage() {
   const code = new URLSearchParams(location.search).get("c") || "";
   const shell = (title, body, kind = "") => { root.innerHTML = accountBar("", S.me && S.me.name) + `<section class="form-card checkin ${kind}"><h3>${title}</h3>${body}</section>`; wireSignOut(); };
   if (!code) { shell("Scan the QR code at the pool", `<p>Ask your trainer to show the check-in QR code, then scan it here.</p><div class="cta-row"><button type="button" class="btn btn-coral" id="scanBtn">Scan QR to mark present</button></div>`); $("#scanBtn").onclick = openScanner; return; }
   root.innerHTML = `<p class="form-note">Checking your account…</p>`;
-  if (await getStaff()) return shell("This is a staff account", `<p>Only students check in by scanning. To mark a student present, use <a href="admin#attendance">Staff portal → Attendance</a>.</p>`);
+  if (await getStaff()) return staffCheckIn(code, shell, locateNear);
   const snap = await F.getDoc(F.doc(db, "students", user.uid));
   const me = snap.exists() ? snap.data() : null;
   S.me = me;
@@ -1502,19 +1551,7 @@ async function attendPage() {
   if (portal.checkinOpen === false) return shell("QR check-in is switched off", `<p>The office has paused QR check-in (for example between sessions). Your trainer can mark you present.</p>`, "bad");
   if (portal.checkinHoursOnly) { const t = new Date(Date.now() + 330 * 60000), m = t.getUTCHours() * 60 + t.getUTCMinutes(); if (!((m >= 330 && m <= 510) || (m >= 930 && m <= 1110) || (m >= 1170 && m <= 1275))) return shell("Check-in opens near batch time", `<p>QR check-in works 5:30–8:30 AM, 3:30–6:30 PM and 7:30–9:15 PM.</p>`, "bad"); }
   const point = { lat: pt.lat, lng: pt.lng };
-  const locate = () => new Promise((ok, bad) => {
-    if (!navigator.geolocation) return bad({ code: 0 });
-    let best = null, done = false;
-    const finish = (v, err) => { if (done) return; done = true; navigator.geolocation.clearWatch(w); clearTimeout(t); v ? ok(v) : bad(err); };
-    const w = navigator.geolocation.watchPosition((p) => {
-      const c = { lat: p.coords.latitude, lng: p.coords.longitude, acc: Math.round(p.coords.accuracy || 0) };
-      c.dist = distanceM(c, point);
-      if (!best || c.dist < best.dist) best = c;
-      const live = $("#locLive"); if (live) live.textContent = `About ${Math.round(c.dist)} m from the check-in point (GPS accuracy ±${c.acc} m)`;
-      if (c.dist <= CHECKIN_RADIUS_M) finish(c);
-    }, (e) => { if (e.code === 1 || !best) finish(null, e); }, { enableHighAccuracy: true, maximumAge: 0, timeout: 25000 });
-    const t = setTimeout(() => (best ? finish(best) : finish(null, { code: 3 })), 25000);
-  });
+  const locate = () => locateNear(point);
   const tryCheckIn = async () => {
     shell("Confirming you're at the pool…", `<p>Please allow location access when your phone asks. It's used only for this check-in.</p><p class="form-note" id="locLive">Finding your position…</p><div class="spinner" aria-hidden="true"></div>`);
     let here;
@@ -1570,10 +1607,10 @@ function verifyPage() {
 //  STAFF PORTAL
 // =====================================================================
 const A = { staff: null, role: "", tab: "", students: null, payments: null, staffList: null, certs: null, roster: null };
-const TABS_ADMIN = [["overview", "Overview"], ["applications", "Applications"], ["payments", "Payments"], ["students", "Students"],
+const TABS_ADMIN = [["overview", "Overview"], ["applications", "Applications"], ["payments", "Payments"], ["students", "Students"], ["batches", "Batches"],
   ["attendance", "Attendance"], ["messages", "Messages"], ["certificates", "Certificates"], ["trainers", "Staff"], ["magazine", "Magazine"], ["notices", "Notices"], ["settings", "Settings"]];
-const TABS_TRAINER = [["attendance", "Attendance"], ["messages", "Messages"], ["magazine", "Magazine"], ["notices", "Notices"]];
-const trainerTabs = () => (A.portal && A.portal.trainersPublish === false ? TABS_TRAINER.slice(0, 1) : TABS_TRAINER);
+const TABS_TRAINER = [["home", "My dashboard"], ["attendance", "Students' attendance"], ["messages", "Messages"], ["magazine", "Magazine"], ["notices", "Notices"]];
+const trainerTabs = () => (A.portal && A.portal.trainersPublish === false ? TABS_TRAINER.slice(0, 2) : TABS_TRAINER);
 
 
 // ---------- automatic sign-out for staff after inactivity (Settings → Security)
@@ -1604,12 +1641,14 @@ async function staffPortal() {
   setRole("staff");
   A.role = A.staff.role;
   A.portal = await getPortal(); applyPortal(A.portal); A.session = await getSession(A.portal);
-  A.fees = await getFees(); S.fees = A.fees; syncBatches(A.fees);
+  A.fees = await getFees(); S.fees = A.fees; await loadBatches(A.fees);
   startIdleGuard(+A.portal.staffIdleMin || 0);
   try { if (!sessionStorage.getItem("dsf_logged_" + user.uid)) { sessionStorage.setItem("dsf_logged_" + user.uid, "1"); logAct("Signed in", A.role); } } catch (e) { /* ignore */ }
   const tabs = A.role === "admin" ? TABS_ADMIN : trainerTabs();
   const want = location.hash.slice(1);
   A.tab = tabs.some((t) => t[0] === want) ? want : tabs[0][0];
+  // trainers get their own Trainer portal (only their dashboard, their students' attendance, messages)
+  if (A.role !== "admin") { const h = document.querySelector(".page-title"); if (h) h.textContent = "Trainer portal"; document.title = "Trainer portal — Dreamer Swimming Foundation"; }
   root.innerHTML = accountBar(`<span class="badge ${A.role === "admin" ? "ok" : "info"}">${A.role === "admin" ? "Administrator" : "Trainer"}</span><button type="button" class="btn btn-outline btn-sm" id="myStaffProf">My profile</button>`, A.staff.name) +
     `<nav class="tabs" role="tablist">${tabs.map(([k, l]) => `<button type="button" role="tab" data-tab="${k}" aria-selected="${k === A.tab}">${l}</button>`).join("")}</nav><div id="panel" class="panel"></div>`;
   wireSignOut(); wireInbox();
@@ -1621,7 +1660,7 @@ async function showTab(t) {
   A.tab = t; history.replaceState(null, "", "#" + t);
   $$("[data-tab]").forEach((b) => b.setAttribute("aria-selected", b.dataset.tab === t));
   const p = $("#panel"); p.innerHTML = `<p class="form-note">Loading…</p>`;
-  try { await ({ overview: tOverview, applications: tApplications, payments: tPayments, students: tStudents, attendance: tAttendance, certificates: tCertificates, trainers: tTrainers, magazine: tMagazine, notices: tNotices, messages: tMessages, settings: tSettings })[t](p); }
+  try { await ({ overview: tOverview, applications: tApplications, payments: tPayments, students: tStudents, batches: tBatches, home: tHome, attendance: tAttendance, certificates: tCertificates, trainers: tTrainers, magazine: tMagazine, notices: tNotices, messages: tMessages, settings: tSettings })[t](p); }
   catch (e) { console.error(e); p.innerHTML = `<p class="callout bad">${esc(errText(e))}</p>`; }
 }
 const all = async (col) => (await F.getDocs(F.collection(db, col))).docs.map((d) => Object.assign({ id: d.id }, d.data()));
@@ -1664,7 +1703,7 @@ function wireErase(p, list, after) {
 }
 const FRESH = [
   ["students", "Students, applications, age proofs and dues", ["students", "roster", "proofs", "charges"]],
-  ["attendance", "Attendance", ["attendance"]],
+  ["attendance", "Attendance (students and trainers)", ["attendance", "staff_attendance"]],
   ["certificates", "Certificates", ["certificates", "cert_public"]],
   ["notices", "Notices", ["notices"]],
   ["magazine", "Magazine photos and PDFs", ["magazine"]],
@@ -1686,10 +1725,27 @@ async function startFresh(keys, counters, out) {
       total += docs.length;
     }
   }
+  if (keys.includes("payments")) {
+    // test payments (allowed only before the site goes live)
+    out.textContent = "Clearing test payments…";
+    const docs = (await F.getDocs(F.collection(db, "payments"))).docs;
+    const hist = [];
+    for (const d of docs) hist.push(...(await F.getDocs(F.collection(db, "payments", d.id, "history")).catch(() => ({ docs: [] }))).docs.map((x) => x.ref));
+    await deleteRefs(docs.map((d) => d.ref), (n, t) => (out.textContent = `Clearing test payments… ${n}/${t}`));
+    await deleteRefs(hist).catch(() => {});
+    total += docs.length;
+    // from now on receipts are real: they can never be deleted again
+    await F.setDoc(F.doc(db, "settings", "portal"), { liveSince: F.serverTimestamp() }, { merge: true });
+    if (A.portal) A.portal.liveSince = new Date();
+  }
   if (counters) {
-    // audit rule: receipts are kept, so bill numbers must never start again from 1
+    // receipts that are kept keep their numbers: bills restart after the last one still on file (from 1 when none are left);
+    // student / application numbers restart from 1; staff numbers and letter references continue
     const lastBill = Math.max(0, ...(await F.getDocs(F.collection(db, "payments"))).docs.map((d) => +d.data().billNo || 0));
-    await F.setDoc(F.doc(db, "meta", "counters"), lastBill ? { bill: lastBill } : {});
+    const old = await F.getDoc(F.doc(db, "meta", "counters")).then((d) => (d.exists() ? d.data() : {})).catch(() => ({}));
+    const keep = {}; Object.keys(old).forEach((k) => { if (k === "st" || /^l\d{4}$/.test(k)) keep[k] = old[k]; });
+    if (lastBill) keep.bill = lastBill;
+    await F.setDoc(F.doc(db, "meta", "counters"), keep);
   }
   logAct("Start fresh", keys.join(", ") + (counters ? ", counters" : ""), `${total} records removed`);
   A.students = null; A.payments = null;
@@ -1800,6 +1856,7 @@ async function attendanceChart() {
 // ---------- applications
 async function tApplications(p) {
   const [st, pay] = await Promise.all([students(true), payments(true)]);
+  await loadBatches(A.fees);
   const list = st.filter((s) => ["applied", "fee_submitted", "readmit"].includes(s.status)).sort(byNewest("createdAt"));
   if (!list.length) { p.innerHTML = `<p class="empty">No applications waiting.</p>`; return; }
   p.innerHTML = `<p class="list-count">${plural(list.length, "application")} waiting</p>` + list.map((s, i) => {
@@ -1816,7 +1873,7 @@ async function tApplications(p) {
         <div class="form-grid">
           <div class="field"><label>Program</label><select name="program">${opts(PROGRAMS, s.program)}</select></div>
           <div class="field"><label>Package *</label><select name="pkg">${pkgOpts(A.fees, (s.status === "readmit" && s.readmitPackage) || s.package)}</select><small class="form-note" data-pkgfee></small></div>
-          <div class="field"><label>Batch *</label><select name="batch">${opts(pkgBatches(A.fees, (s.status === "readmit" && s.readmitPackage) || s.package), (s.status === "readmit" && s.readmitBatch) || s.batch, "Choose batch")}</select></div>
+          <div class="field"><label>Batch time * <span class="hint">(students in batch / limit)</span></label><select name="batch">${batchOpts((() => { const w = (s.status === "readmit" && s.readmitBatch) || s.batch; return w && !batchFull(w, batchCounts(st, s.id)) ? w : ""; })(), batchCounts(st, s.id), "Confirm batch time")}</select>${(() => { const w = (s.status === "readmit" && s.readmitBatch) || s.batch; return w && batchFull(w, batchCounts(st, s.id)) ? `<small class="form-note warn-t">Wanted ${esc(w)}, but it is full. Choose another batch.</small>` : ""; })()}</div>
           <div class="field"><label>Valid till ${sessionOpen(A.session) ? `<span class="hint">(end of ${esc(A.session.name)})</span>` : ""}</label><input type="date" name="validTill" value="${sessionOpen(A.session) ? A.session.end : plusMonths(istDay(), A.portal.validityMonths)}"></div>
           ${adm.some((x) => x.status === "pending") ? `<div class="field check"><label><input type="checkbox" name="verifyFee" checked> Mark admission fee as received</label></div>` : ""}
         </div>
@@ -1831,7 +1888,9 @@ async function tApplications(p) {
     f.addEventListener("submit", async (ev) => {
       ev.preventDefault(); formError(f, "");
       if (!f.pkg.value) return formError(f, "Choose the package (3 days, 5 days…).");
-      if (!f.batch.value) return formError(f, "Choose the batch for this student.");
+      if (!f.batch.value) return formError(f, "Confirm the batch time for this student.");
+      const cnt = batchCounts(await students(true), s.id);
+      if (batchFull(f.batch.value, cnt)) return formError(f, `${f.batch.value} already has ${cnt[f.batch.value]} students (limit ${batchInfo(f.batch.value).cap}). Choose another batch, or raise the limit in Batches.`);
       try {
         await busy(f.querySelector("[type=submit]"), "Approving…", () => approve(s, { program: f.program.value, pkg: f.pkg.value, batch: f.batch.value, validTill: f.validTill.value || (sessionOpen(A.session) ? A.session.end : plusMonths(istDay(), A.portal.validityMonths)) }, f.verifyFee && f.verifyFee.checked));
         toast(s.name + " approved."); tApplications(p);
@@ -1870,7 +1929,7 @@ async function chargesBlock(box, stl, reload) {
   const dues = (await all("charges").catch(() => [])).filter((c) => c.status === "due").sort(byNewest("at"));
   const act = stl.filter((x) => x.studentId && ["active", "inactive", "readmit"].includes(x.status)).sort((a, b) => String(a.name).localeCompare(b.name));
   const batches = [...new Set(stl.filter((x) => x.status === "active" && x.batch).map((x) => x.batch))].sort();
-  const heads = HEADS.map((h, i) => `<div class="head-row"><label for="cg_h${i}">${esc(h)}</label><span class="rs"><i>₹</i><input id="cg_h${i}" data-head="${esc(h)}" type="number" min="0" step="1" inputmode="numeric" placeholder="0"></span></div>`).join("");
+  const heads = HEADS.map((h, i) => `<div class="head-row"><label for="cg_h${i}">${esc(h)}</label><span class="rs"><i>₹</i><input id="cg_h${i}" data-head="${esc(h)}" type="text" inputmode="numeric" autocomplete="off" placeholder="0"></span></div>`).join("");
   const itemsTxt = (it) => Object.entries(it || {}).map(([k, v]) => `${k} ${money(v)}`).join(" + ");
   box.innerHTML = `<details class="form-card wide fold" id="chgFold"><summary class="fold-sum"><span class="fold-plus" aria-hidden="true">＋</span> Charge a student / record a payment at the office</summary>
     <form id="chgForm" novalidate><p class="form-note">For certificate issue, ID card re-issue, experience certificate, Development Fund, Donation, Swimmer Development Fund, Annual Meet, Service Charge and other charges. A <b>due</b> appears in the student's portal with a Pay button; a payment <b>received now</b> gets the next bill number and receipt straight away.</p>
@@ -1966,7 +2025,7 @@ async function approve(s, { program, pkg, batch, validTill }, verifyFee) {
     let id = s.studentId;
     if (!id) { const n = ((c.exists() && c.data()["s" + year]) || 0) + 1; tx.set(cRef, { ["s" + year]: n }, { merge: true }); id = `DSF-${year}-${pad(n)}`; }
     addHistory(tx, "students", s.id, s, { status: "active", studentId: id, program, package: pkg || "", batch, validTill }, s.status === "readmit" ? "Re-admission approved" : "Admission approved");
-    tx.update(F.doc(db, "students", s.id), { status: "active", studentId: id, program, package: pkg || "", batch, validTill, session: (A.session && A.session.id) || "", approvedAt: F.serverTimestamp(), approvedBy: user.email, updatedAt: F.serverTimestamp() });
+    tx.update(F.doc(db, "students", s.id), { status: "active", studentId: id, program, package: pkg || "", batch, validTill, session: (A.session && A.session.id) || "", batchReq: "", approvedAt: F.serverTimestamp(), approvedBy: user.email, updatedAt: F.serverTimestamp() });
     tx.set(F.doc(db, "roster", s.id), { name: s.name, studentId: id, program, batch, status: "active" });
     return id;
   });
@@ -2005,7 +2064,7 @@ async function viewProof(s, after) {
 // ---------- payments
 async function tPayments(p) {
   const [pay, fees, stl] = await Promise.all([payments(true), getFees(), students().catch(() => [])]);
-  A.fees = fees; syncBatches(fees);
+  A.fees = fees;
   const pkgByUid = Object.fromEntries(stl.map((x) => [x.id, x.status === "readmit" && x.readmitPackage ? x.readmitPackage : x.package]));
   pay.sort(byNewest("createdAt"));
   const pend = pay.filter((x) => x.status === "pending"), done = pay.filter((x) => x.status !== "pending").slice(0, 150);
@@ -2181,7 +2240,7 @@ async function openStudent(id) {
       <div class="field full"><label>Address</label><textarea name="address" rows="2" maxlength="300">${esc(s.address || "")}</textarea></div>
       <div class="field"><label>Program</label><select name="program">${opts(PROGRAMS, s.program)}</select></div>
       <div class="field"><label>Package</label><select name="pkg">${pkgOpts(A.fees, s.package)}</select></div>
-      <div class="field"><label>Batch</label><select name="batch">${opts(pkgBatches(A.fees, s.package), s.batch, "No batch")}</select></div>
+      <div class="field"><label>Batch time <span class="hint">(students / limit)</span></label><select name="batch">${batchOpts(s.batch, batchCounts(A.students, s.id), "No batch")}</select>${s.batchReq ? `<small class="form-note warn-t">Asked to move to ${esc(s.batchReq)}</small>` : ""}</div>
       ${s.studentId ? `<div class="field"><label>Valid till</label><input type="date" name="validTill" value="${esc(s.validTill || "")}"></div>
       <div class="field"><label>Status</label><select name="status"><option value="active"${s.status === "active" ? " selected" : ""}>Active</option><option value="inactive"${s.status === "inactive" ? " selected" : ""}>Inactive</option></select></div>` : ""}
       <div class="field full"><label>Photo</label><div class="photo-row"><img class="photo-prev" id="e_prev" alt="" ${safePhoto(s.photo) ? `src="${safePhoto(s.photo)}"` : "hidden"}><input type="file" accept="image/*" id="e_photo"></div></div>
@@ -2201,6 +2260,11 @@ async function openStudent(id) {
     if (d.name.length < 2) return formError(f, "Enter the student's name.");
     if (!d.dob || ageOn(d.dob) < 3) return formError(f, "Check the date of birth.");
     if (!/^[6-9]\d{9}$/.test(d.phone) || !/^[6-9]\d{9}$/.test(d.emergency)) return formError(f, "Enter valid 10-digit phone numbers.");
+    if (d.batch !== s.batch && (d.status || s.status) === "active") {
+      const cnt = batchCounts(await students(true), id);
+      if (batchFull(d.batch, cnt)) return formError(f, `${d.batch} already has ${cnt[d.batch]} students (limit ${batchInfo(d.batch).cap}). Choose another batch, or raise the limit in Batches.`);
+    }
+    if (d.batch === s.batchReq) d.batchReq = "";
     try {
       await busy(f.querySelector("[type=submit]"), "Saving…", async () => {
         const bt = F.writeBatch(db);
@@ -2452,6 +2516,11 @@ async function tCertificates(p) {
 // ---------- trainers / staff
 async function tTrainers(p) {
   const list = (await all("staff")).sort((a, b) => String(a.name).localeCompare(b.name));
+  const month = istDay().slice(0, 7), today = istDay();
+  const att = await F.getDocs(F.query(F.collection(db, "staff_attendance"), F.where("day", ">=", month + "-01"), F.where("day", "<=", month + "-31"))).then((r) => r.docs.map((d) => d.data())).catch(() => []);
+  const attN = (m) => att.filter((a) => a.mail === m).length, attToday = (m) => att.find((a) => a.mail === m && a.day === today);
+  await loadBatches(A.fees);
+  const theirBatches = (m) => BATCH_CFG.filter((b) => b.trainers.includes(m)).map((b) => b.name);
   p.innerHTML = `<details class="form-card wide fold" id="staffFold"><summary class="fold-sum"><span class="fold-plus" aria-hidden="true">＋</span> Add new staff</summary><form id="staffForm" novalidate><h3>Add a trainer or administrator</h3><p class="form-note">They sign in with this Google account. Trainers can open the check-in QR, see attendance and post notices. Administrators can do everything.</p><div class="form-grid">
       <div class="field"><label for="t_email">Gmail address *</label><input id="t_email" type="email" autocomplete="off" placeholder="name@gmail.com"></div>
       <div class="field"><label for="t_name">Name *</label><input id="t_name" maxlength="60"></div>
@@ -2460,9 +2529,9 @@ async function tTrainers(p) {
       <div class="field"><label for="t_role">Role</label><select id="t_role"><option value="trainer">Trainer</option><option value="admin">Administrator</option></select></div>
       ${staffProfileFields({}, {}, "t")}
     </div><div class="cta-row"><button class="btn btn-coral" type="submit">Add staff member</button></div></form></details>
-    <section class="form-card wide"><h3>Staff (${list.length})</h3><p class="form-note">${plural(list.filter((t) => t.active).length, "active member")} · ${plural(list.filter((t) => t.role === "admin").length, "administrator")}. To change someone's Gmail address, add them again with the new address and remove the old entry.</p>${list.map((t, i) => `<div class="mini-row staff-row" data-id="${esc(t.id)}"><span><span class="sl">${i + 1}</span>${safePhoto(t.photo) ? `<img src="${safePhoto(t.photo)}" alt="" class="avatar">` : ""}<b>${esc(t.name)}</b> ${badge(t.active ? "active" : "inactive")} <small>${[t.staffNo, t.designation, t.id, t.phone, t.speciality, t.joinDate && "joined " + fmtDate(t.joinDate)].filter(Boolean).map(esc).join(" · ")}</small></span>
+    <section class="form-card wide"><h3>Staff (${list.length})</h3><p class="form-note">${plural(list.filter((t) => t.active).length, "active member")} · ${plural(list.filter((t) => t.role === "admin").length, "administrator")}. To change someone's Gmail address, add them again with the new address and remove the old entry.</p>${list.map((t, i) => `<div class="mini-row staff-row" data-id="${esc(t.id)}"><span><span class="sl">${i + 1}</span>${safePhoto(t.photo) ? `<img src="${safePhoto(t.photo)}" alt="" class="avatar">` : ""}<b>${esc(t.name)}</b> ${badge(t.active ? "active" : "inactive")} <small>${[t.staffNo, t.designation, t.id, t.phone, t.speciality, t.joinDate && "joined " + fmtDate(t.joinDate)].filter(Boolean).map(esc).join(" · ")}</small><small class="att-line">${attToday(t.id) ? `<span class="badge ok">In today ${fmtTime(attToday(t.id).at)}</span>` : t.active ? `<span class="badge">Not in today</span>` : ""} ${attN(t.id)} day${attN(t.id) === 1 ? "" : "s"} this month${theirBatches(t.id).length ? " · Batches: " + esc(theirBatches(t.id).join(", ")) : ""}</small></span>
       <span class="row-actions"><select data-role aria-label="Role"${t.id === user.email.toLowerCase() ? " disabled" : ""}><option value="trainer"${t.role === "trainer" ? " selected" : ""}>Trainer</option><option value="admin"${t.role === "admin" ? " selected" : ""}>Administrator</option></select>
-      <button type="button" class="btn btn-solid btn-sm" data-prof>Profile &amp; letters</button>${t.id === user.email.toLowerCase() ? `<small>You</small>` : `<button type="button" class="btn btn-outline btn-sm" data-act>${t.active ? "Deactivate" : "Activate"}</button><button type="button" class="btn btn-outline btn-sm danger" data-del>Remove</button>`}</span></div>`).join("")}</section>`;
+      ${t.active && !attToday(t.id) ? `<button type="button" class="btn btn-outline btn-sm" data-here>Mark present</button>` : ""}<button type="button" class="btn btn-solid btn-sm" data-prof>Profile &amp; letters</button>${t.id === user.email.toLowerCase() ? `<small>You</small>` : `<button type="button" class="btn btn-outline btn-sm" data-act>${t.active ? "Deactivate" : "Activate"}</button><button type="button" class="btn btn-outline btn-sm danger" data-del>Remove</button>`}</span></div>`).join("")}</section>`;
   const addFiles = wireStaffFiles("t", $("#staffForm"));
   $("#staffForm").addEventListener("submit", async (ev) => {
     ev.preventDefault(); const f = ev.target; formError(f, "");
@@ -2489,6 +2558,7 @@ async function tTrainers(p) {
     const id = row.dataset.id, t = list.find((x) => x.id === id);
     const upd = async (data, msg) => { try { await F.updateDoc(F.doc(db, "staff", id), data); logAct("Changed staff", id, msg); toast(msg); tTrainers(p); } catch (e) { toast(errText(e), "error"); } };
     const r = $("[data-role]", row); if (r) r.onchange = () => upd({ role: r.value }, "Role updated.");
+    if ($("[data-here]", row)) $("[data-here]", row).onclick = (ev) => busy(ev.currentTarget, "…", () => markStaffPresent(t)).then(() => { toast(`${t.name} marked present today.`); tTrainers(p); }).catch((e) => toast(errText(e), "error"));
     $("[data-prof]", row).onclick = () => openStaff(t, () => (t.id === user.email.toLowerCase() ? staffPortal() : tTrainers(p)));
     const a = $("[data-act]", row); if (a) a.onclick = () => upd({ active: !t.active }, t.active ? "Deactivated." : "Activated.");
     const d = $("[data-del]", row); if (d) d.onclick = async () => {
@@ -2498,6 +2568,209 @@ async function tTrainers(p) {
   });
 }
 
+
+// ---------- month calendar of attendance (trainers' own and in the Staff tab)
+// days: Map "YYYY-MM-DD" → record; closed on Mondays; holidays: Map day → name
+function attCalendarHtml(month, days, holidays) {
+  const [y, m] = month.split("-").map(Number), first = new Date(Date.UTC(y, m - 1, 1)), n = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const lead = (first.getUTCDay() + 6) % 7, today = istDay();
+  let cells = "", worked = 0, open = 0;
+  for (let i = 0; i < lead; i++) cells += `<span class="scal-d empty"></span>`;
+  for (let d = 1; d <= n; d++) {
+    const day = `${month}-${pad(d, 2)}`, dow = new Date(day + "T12:00:00Z").getUTCDay(), rec = days.get(day), hol = holidays.get(day);
+    const closed = dow === 1 || !!hol, future = day > today;
+    if (rec) worked++;
+    if (!closed && !future) open++;
+    const cls = rec ? "present" : closed ? "closed" : future ? "future" : "absent";
+    const tip = rec ? `Present ${fmtTime(rec.at)}${rec.method === "manual" ? " (marked by office)" : ""}` : hol ? hol : dow === 1 ? "Closed (Monday)" : future ? "" : "Absent";
+    cells += `<span class="scal-d ${cls}${day === today ? " today" : ""}" title="${esc(tip)}"><b>${d}</b>${rec ? `<i>${esc(fmtTime(rec.at).replace(/\s?[ap]m$/i, ""))}</i>` : hol ? `<i>Hol</i>` : ""}</span>`;
+  }
+  const name = first.toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" });
+  return { html: `<div class="scal"><div class="scal-head"><button type="button" class="btn btn-outline btn-sm" data-cal="-1" aria-label="Previous month">‹</button><b>${name}</b><button type="button" class="btn btn-outline btn-sm" data-cal="1" aria-label="Next month"${month >= today.slice(0, 7) ? " disabled" : ""}>›</button></div>
+    <div class="scal-grid">${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((w) => `<span class="scal-w">${w}</span>`).join("")}${cells}</div>
+    <p class="scal-sum"><span class="scal-key present"></span> Present <b>${worked}</b> of ${open} working days <span class="scal-key absent"></span> Absent <span class="scal-key closed"></span> Closed</p></div>`, worked, open };
+}
+const shiftMonth = (month, k) => { const [y, m] = month.split("-").map(Number), d = new Date(Date.UTC(y, m - 1 + k, 1)); return d.toISOString().slice(0, 7); };
+async function staffAttMonth(mail, month) {
+  const snap = await F.getDocs(F.query(F.collection(db, "staff_attendance"), F.where("mail", "==", mail), F.where("day", ">=", month + "-01"), F.where("day", "<=", month + "-31")));
+  return new Map(snap.docs.map((d) => [d.data().day, d.data()]));
+}
+async function holidayMap() { const site = await getSite(); return new Map((site.holidays || []).map((h) => [h.slice(0, 10), h.slice(11) || "Holiday"])); }
+// draws the calendar into box and lets the user move between months
+async function mountStaffCalendar(box, mail, month = istDay().slice(0, 7)) {
+  box.innerHTML = `<p class="form-note">Loading attendance…</p>`;
+  try {
+    const [days, hol] = await Promise.all([staffAttMonth(mail, month), holidayMap()]);
+    box.innerHTML = attCalendarHtml(month, days, hol).html;
+    $$("[data-cal]", box).forEach((b) => (b.onclick = () => mountStaffCalendar(box, mail, shiftMonth(month, +b.dataset.cal))));
+  } catch (e) { box.innerHTML = `<p class="callout bad">${esc(errText(e))}</p>`; }
+}
+async function markStaffPresent(t, day = istDay()) {
+  await F.setDoc(F.doc(db, "staff_attendance", t.id + "_" + day), { mail: t.id, name: t.name || "", day, at: F.serverTimestamp(), method: "manual", markedBy: (user.email || "").toLowerCase() });
+  logAct("Marked trainer present", t.name || t.id, fmtDate(day));
+}
+
+// ---------- Batches tab (admins): batch times, how many students each may take, trainers on duty, change requests
+async function tBatches(p) {
+  const [stl, staff] = await Promise.all([students(true), all("staff")]);
+  await loadBatches(A.fees);
+  const cfg = BATCH_CFG.map((b) => Object.assign({}, b, { trainers: b.trainers.slice() }));
+  const trainers = staff.filter((t) => t.active).sort((a, b) => String(a.name).localeCompare(b.name));
+  const tName = (m) => (staff.find((t) => t.id === m) || {}).name || m;
+  const counts = batchCounts(stl);
+  const reqs = stl.filter((x) => x.status === "active" && x.batchReq).sort(byNewest("batchReqAt"));
+  const draw = () => {
+    p.innerHTML = `${reqs.length ? `<section class="form-card wide"><h3>Batch change requests (${reqs.length})</h3><div class="mini-list">${reqs.map((x) => {
+      const full = batchFull(x.batchReq, batchCounts(stl, x.id));
+      return `<div class="mini-row" data-req="${esc(x.id)}"><span><b>${esc(x.name)}</b><small>${esc(x.studentId || "")} · ${esc(x.batch || "no batch")} → <b>${esc(x.batchReq)}</b> (${counts[x.batchReq] || 0}/${batchInfo(x.batchReq).cap}) · asked ${fmtDate(x.batchReqAt)}${x.batchReqNote ? " · “" + esc(x.batchReqNote) + "”" : ""}</small></span>
+        <span class="row-actions">${full ? `<span class="badge warn">Batch full</span>` : `<button type="button" class="btn btn-solid btn-sm" data-ok>Move</button>`}<button type="button" class="btn btn-outline btn-sm" data-no>Decline</button></span></div>`;
+    }).join("")}</div></section>` : ""}
+    <section class="form-card wide"><div class="sec-head"><h3>Batches (${cfg.length})</h3><span class="form-note">${plural(Object.values(counts).reduce((a, b) => a + b, 0), "active student")}</span></div>
+      <p class="form-note">Each batch takes at most the number of students you set (20 if not changed). Full batches can't be chosen when approving an admission or moving a student. Tick the trainers who take each batch — they see it in their Trainer portal.</p>
+      <div class="batch-list">${cfg.map((b, i) => {
+        const n = counts[b.name] || 0, pct = Math.min(100, Math.round((n / b.cap) * 100));
+        return `<fieldset class="batch-card" data-i="${i}"><div class="batch-top"><input data-bk="name" value="${esc(b.name)}" maxlength="60" aria-label="Batch name">
+          <label class="inline-num">Max <input data-bk="cap" type="text" inputmode="numeric" value="${esc(b.cap)}" maxlength="3" aria-label="Maximum students"></label></div>
+          <div class="batch-bar${n >= b.cap ? " full" : ""}"><span style="width:${pct}%"></span></div>
+          <p class="form-note"><b>${n}</b> of ${b.cap} students${n >= b.cap ? ` · <b class="warn-t">full</b>` : ` · ${b.cap - n} places left`}</p>
+          <div class="batch-tr"><span class="hint">Trainers:</span>${trainers.length ? trainers.map((t) => `<label class="chip-check"><input type="checkbox" data-tr="${esc(t.id)}"${b.trainers.includes(t.id) ? " checked" : ""}> ${esc(t.name)}</label>`).join("") : `<span class="form-note">Add trainers in the Staff tab.</span>`}
+            ${b.trainers.filter((m) => !trainers.some((t) => t.id === m)).map((m) => `<label class="chip-check"><input type="checkbox" data-tr="${esc(m)}" checked> ${esc(tName(m))} (inactive)</label>`).join("")}</div>
+          <div class="cta-row"><button type="button" class="btn btn-outline btn-sm" data-list>Students (${n})</button><button type="button" class="btn-link danger-t" data-rm${n ? ` disabled title="Move its ${n} students first"` : ""}>Remove batch</button></div></fieldset>`;
+      }).join("")}</div>
+      <div class="form-grid add-batch"><div class="field"><label for="nb_name">New batch time</label><input id="nb_name" maxlength="60" placeholder="e.g. Tue · Thu · Sat — Morning 7:20 AM"></div>
+        <div class="field"><label for="nb_cap">Max students</label><input id="nb_cap" type="text" inputmode="numeric" maxlength="3" value="${BATCH_CAP}"></div></div>
+      <div class="cta-row"><button type="button" class="btn btn-outline btn-sm" id="nbAdd">＋ Add batch</button><button type="button" class="btn btn-coral" id="bSave">Save batches</button></div><p class="form-error" id="bErr" role="alert"></p></section>`;
+    const read = () => $$(".batch-card", p).forEach((c) => {
+      const b = cfg[+c.dataset.i];
+      b.newName = $("[data-bk=name]", c).value.trim(); b.capTxt = $("[data-bk=cap]", c).value.trim();
+      b.trainers = $$("[data-tr]:checked", c).map((x) => x.dataset.tr);
+    });
+    $$(".batch-card", p).forEach((c) => {
+      const b = cfg[+c.dataset.i];
+      $("[data-list]", c).onclick = () => {
+        const l = stl.filter((x) => x.status === "active" && x.batch === b.name).sort((a, z) => String(a.name).localeCompare(z.name));
+        modal(`<h3>${esc(b.name)}</h3><p class="form-note">${l.length} of ${b.cap} students · Trainers: ${esc(b.trainers.map(tName).join(", ") || "none yet")}</p>${l.length ? `<ol class="plain-ol">${l.map((x) => `<li><b>${esc(x.name)}</b> <small>${esc(x.studentId || "")} · ${esc(x.package || "")} · ${esc(x.phone || "")}</small></li>`).join("")}</ol>` : `<p class="empty">No students in this batch.</p>`}`);
+      };
+      $("[data-rm]", c).onclick = () => { read(); cfg.splice(+c.dataset.i, 1); draw(); };
+    });
+    $("#nbAdd").onclick = () => {
+      read(); const name = $("#nb_name").value.trim(), cap = Math.round(+$("#nb_cap").value);
+      if (name.length < 3) return ($("#bErr").textContent = "Write the new batch time, e.g. Sunday — Morning 6:00 AM.");
+      if (cfg.some((b) => (b.newName || b.name) === name)) return ($("#bErr").textContent = "That batch is already in the list.");
+      cfg.push({ name, cap: cap > 0 ? cap : BATCH_CAP, trainers: [] }); draw();
+    };
+    $("#bSave").onclick = async (ev) => {
+      read(); $("#bErr").textContent = "";
+      const out = [], renamed = [];
+      for (const b of cfg) {
+        const name = b.newName != null ? b.newName : b.name, cap = b.capTxt != null ? Math.round(+b.capTxt) : b.cap;
+        if (name.length < 3) return ($("#bErr").textContent = "Every batch needs a time / name.");
+        if (out.some((x) => x.name === name)) return ($("#bErr").textContent = `“${name}” is in the list twice.`);
+        if (!(cap >= 1 && cap <= 200)) return ($("#bErr").textContent = `${name}: max students must be 1 to 200.`);
+        if (cap < (counts[b.name] || 0)) return ($("#bErr").textContent = `${name} already has ${counts[b.name]} students. Move some out before lowering the limit to ${cap}.`);
+        if (name !== b.name) renamed.push([b.name, name]);
+        out.push({ name, cap, trainers: b.trainers });
+      }
+      if (out.length > 40) return ($("#bErr").textContent = "Up to 40 batches.");
+      try {
+        await busy(ev.currentTarget, "Saving…", async () => {
+          await F.setDoc(F.doc(db, "settings", "batches"), { list: out, by: (user.email || "").toLowerCase(), at: F.serverTimestamp() });
+          // a renamed batch keeps its students
+          for (const [from, to] of renamed) {
+            const moving = stl.filter((x) => x.batch === from);
+            for (let i = 0; i < moving.length; i += 200) {
+              const bt = F.writeBatch(db);
+              moving.slice(i, i + 200).forEach((x) => { bt.update(F.doc(db, "students", x.id), { batch: to, updatedAt: F.serverTimestamp() }); if (x.studentId) bt.set(F.doc(db, "roster", x.id), { batch: to }, { merge: true }); });
+              await bt.commit();
+            }
+          }
+        });
+        setBatchCfg(out); A.students = null; A.roster = null;
+        logAct("Changed batches", `${out.length} batches`, out.map((b) => `${b.name} max ${b.cap}${b.trainers.length ? " · " + b.trainers.map(tName).join(", ") : ""}`).join("; ").slice(0, 900));
+        toast("Batches saved."); tBatches(p);
+      } catch (e) { $("#bErr").textContent = errText(e); }
+    };
+    $$("[data-req]", p).forEach((r) => {
+      const x = reqs.find((y) => y.id === r.dataset.req);
+      const ok = $("[data-ok]", r);
+      if (ok) ok.onclick = (ev) => busy(ev.currentTarget, "Moving…", async () => {
+        const fresh = await students(true), cnt = batchCounts(fresh, x.id);
+        if (batchFull(x.batchReq, cnt)) throw new Error(`${x.batchReq} is full (${cnt[x.batchReq]}/${batchInfo(x.batchReq).cap}).`);
+        const bt = F.writeBatch(db), d = { batch: x.batchReq, batchReq: "" };
+        addHistory(bt, "students", x.id, x, d, "Batch change requested by student");
+        bt.update(F.doc(db, "students", x.id), Object.assign({ updatedAt: F.serverTimestamp() }, d));
+        if (x.studentId) bt.set(F.doc(db, "roster", x.id), { batch: x.batchReq }, { merge: true });
+        await bt.commit();
+        logAct("Changed batch", `${x.name} (${x.studentId})`, `${x.batch || "-"} → ${x.batchReq}`);
+      }).then(() => { toast(`${x.name} moved to ${x.batchReq}.`); tBatches(p); }).catch((e) => toast(errText(e), "error"));
+      $("[data-no]", r).onclick = (ev) => busy(ev.currentTarget, "…", () => F.updateDoc(F.doc(db, "students", x.id), { batchReq: "", updatedAt: F.serverTimestamp() }))
+        .then(() => { logAct("Declined batch change", `${x.name} (${x.studentId})`, x.batchReq); toast("Request declined."); tBatches(p); }).catch((e) => toast(errText(e), "error"));
+    });
+  };
+  draw();
+}
+
+// ---------- Trainer portal home: my check-in today, my attendance calendar, my batches and their students
+async function tHome(p) {
+  const me = (user.email || "").toLowerCase();
+  await loadBatches(A.fees);
+  const mine = BATCH_CFG.filter((b) => b.trainers.includes(me));
+  const today = await F.getDoc(F.doc(db, "staff_attendance", me + "_" + istDay())).catch(() => null);
+  const roster = mine.length ? (await all("roster").catch(() => [])).filter((x) => x.status === "active") : [];
+  p.innerHTML = `<section class="form-card wide trainer-hello"><div><h3>Hello, ${esc(A.staff.name || "")}</h3><p class="form-note">${esc([A.staff.staffNo, A.staff.designation || "Trainer"].filter(Boolean).join(" · "))}</p></div>
+      ${today && today.exists() ? `<p class="checked"><span aria-hidden="true">✓</span> Checked in today at ${fmtTime(today.data().at)}</p>` : `<div><p class="form-note">Scan the check-in QR poster at the pool to mark your attendance (within ${CHECKIN_RADIUS_M} m).</p><button type="button" class="btn btn-coral" id="meScan">Scan QR to check in</button></div>`}</section>
+    <section class="form-card wide"><h3>My attendance</h3><div id="myCal"></div></section>
+    <section class="form-card wide"><h3>My batches (${mine.length})</h3>${mine.length ? mine.map((b) => {
+      const l = roster.filter((x) => x.batch === b.name).sort((a, z) => String(a.name).localeCompare(z.name));
+      return `<details class="fold my-batch"><summary class="fold-sum"><b>${esc(b.name)}</b> <span class="form-note">${l.length}/${b.cap} students</span></summary>${l.length ? `<ol class="plain-ol">${l.map((x) => `<li>${esc(x.name)} <small>${esc(x.studentId || "")} · ${esc(x.program || "")}</small></li>`).join("")}</ol>` : `<p class="empty">No students yet.</p>`}</details>`;
+    }).join("") : `<p class="form-note">The office hasn't assigned you to a batch yet.</p>`}</section>`;
+  if ($("#meScan")) $("#meScan").onclick = openScanner;
+  mountStaffCalendar($("#myCal"), me);
+}
+
+// ---------- staff QR check-in (same poster and 20 m rule as students)
+async function staffCheckIn(code, shell, locate) {
+  const me = (user.email || "").toLowerCase(), st = await getStaff(), day = istDay(), ref = F.doc(db, "staff_attendance", me + "_" + day);
+  const prior = await F.getDoc(ref).catch(() => null);
+  if (prior && prior.exists()) return shell("Already checked in today", `<p class="checked"><span aria-hidden="true">✓</span> ${esc(st.name)}, you checked in at ${fmtTime(prior.data().at)}.</p><p><a href="admin#home">Open the Trainer portal</a></p>`, "ok");
+  const [pt, portal, site] = await Promise.all([F.getDoc(F.doc(db, "settings", "checkin")).then((d) => (d.exists() ? d.data() : null)).catch(() => null), getPortal(), getSite()]);
+  if (!pt) return shell("Check-in isn't set up yet", `<p>An administrator needs to set up the check-in point first.</p>`, "bad");
+  const hol = (site.holidays || []).find((h) => h.slice(0, 10) === day);
+  if (hol) return shell("The pool is closed today", `<p>${esc(hol.slice(11) || "Holiday")}.</p>`, "bad");
+  if (portal.checkinOpen === false) return shell("QR check-in is switched off", `<p>Ask the office to mark you present.</p>`, "bad");
+  const go = async () => {
+    shell("Confirming you're at the pool…", `<p>Please allow location access when your phone asks.</p><p class="form-note" id="locLive">Finding your position…</p><div class="spinner" aria-hidden="true"></div>`);
+    let here;
+    try { here = await locate({ lat: pt.lat, lng: pt.lng }); }
+    catch (e) { shell("Location needed", `<p>Turn on location (precise location on iPhone), allow it for this site and try again.</p><div class="cta-row"><button type="button" class="btn btn-coral" id="retryLoc">Try again</button></div>`, "bad"); $("#retryLoc").onclick = go; return; }
+    if (here.dist > CHECKIN_RADIUS_M) { shell("Move closer to the QR poster", `<p>You're about <b>${Math.round(here.dist)} m</b> away. Attendance counts only within <b>${CHECKIN_RADIUS_M} m</b>.</p><div class="cta-row"><button type="button" class="btn btn-coral" id="retryLoc">Try again</button></div>`, "bad"); $("#retryLoc").onclick = go; return; }
+    try {
+      await F.setDoc(ref, { mail: me, name: st.name || "", day, code, at: F.serverTimestamp(), lat: Math.round(here.lat * 1e6) / 1e6, lng: Math.round(here.lng * 1e6) / 1e6, acc: here.acc, method: "qr" });
+      history.replaceState(null, "", "attend");
+      shell("You're checked in", `<p class="checked big"><span aria-hidden="true">✓</span> ${esc(st.name)}</p><p>${fmtDate(day)}, ${fmtTime(new Date())}. Have a good session!</p><p><a href="admin#home">Open the Trainer portal</a></p>`, "ok");
+    } catch (e) { shell("Check-in failed", `<p>${(e.code || "").includes("permission-denied") ? "This QR code isn't valid any more, or you're too far from the pool. Scan the poster again." : esc(errText(e))}</p>`, "bad"); }
+  };
+  go();
+}
+
+// ---------- student asks to move to another batch (the office decides; batches are limited)
+function batchReqDialog(me, after) {
+  const dlg = modal(`<h3>Change batch time</h3><p class="form-note">Now: <b>${esc(me.batch || "no batch")}</b>. The office moves you if the batch has a free place (each batch takes a limited number of swimmers).</p>
+    <form id="brForm" novalidate><div class="field"><label for="br_b">New batch time *</label><select id="br_b">${opts(BATCHES.filter((b) => b !== me.batch), me.batchReq || "", "Choose batch")}</select></div>
+    <div class="field"><label for="br_n">Reason <span class="hint">(optional)</span></label><input id="br_n" maxlength="120" placeholder="e.g. school timing changed"></div>
+    <div class="cta-row"><button class="btn btn-coral" type="submit">Send request</button>${me.batchReq ? `<button type="button" class="btn btn-outline" id="brCancel">Cancel my request</button>` : ""}</div></form>`);
+  const f = $("#brForm", dlg);
+  f.addEventListener("submit", async (ev) => {
+    ev.preventDefault(); formError(f, "");
+    const b = $("#br_b", dlg).value; if (!b) return formError(f, "Choose the batch you want.");
+    try {
+      await busy(f.querySelector("[type=submit]"), "Sending…", () => F.updateDoc(F.doc(db, "students", user.uid), { batchReq: b, batchReqNote: $("#br_n", dlg).value.trim(), batchReqAt: F.serverTimestamp(), updatedAt: F.serverTimestamp() }));
+      Object.assign(me, { batchReq: b }); dlg.close(); toast("Request sent to the office."); after();
+    } catch (e) { formError(f, errText(e)); }
+  });
+  if ($("#brCancel", dlg)) $("#brCancel", dlg).onclick = (ev) => busy(ev.currentTarget, "…", () => F.updateDoc(F.doc(db, "students", user.uid), { batchReq: "", batchReqNote: "", batchReqAt: F.serverTimestamp(), updatedAt: F.serverTimestamp() }))
+    .then(() => { me.batchReq = ""; dlg.close(); toast("Request cancelled."); after(); }).catch((e) => toast(errText(e), "error"));
+}
 
 // ---------- staff profile, CV and HR letters (admins)
 const DESIGNATIONS = ["Head Coach", "Swimming Trainer", "Assistant Trainer", "Lifeguard", "First Aid Instructor", "Office Assistant", "Accountant", "Administrator"];
@@ -2515,7 +2788,7 @@ function staffProfileFields(pub, priv, x) {
     <div class="field"><label for="${x}_grd">Father's / husband's name</label><input id="${x}_grd" maxlength="80" value="${esc(priv.guardian || "")}"></div>
     <div class="field"><label for="${x}_qual">Qualification / certificates</label><input id="${x}_qual" maxlength="150" value="${esc(priv.qualification || "")}" placeholder="e.g. NIS swimming coach, lifeguard certificate"></div>
     <div class="field"><label for="${x}_exp">Experience</label><input id="${x}_exp" maxlength="150" value="${esc(priv.experience || "")}" placeholder="e.g. 4 years at a district club"></div>
-    <div class="field"><label for="${x}_sal">Monthly salary (₹)</label><input id="${x}_sal" type="number" min="0" step="1" value="${esc(priv.salary || "")}"></div>
+    <div class="field"><label for="${x}_sal">Monthly salary (₹)</label><input id="${x}_sal" type="text" inputmode="numeric" autocomplete="off" min="0" step="1" value="${esc(priv.salary || "")}"></div>
     <div class="field"><label for="${x}_blood">Blood group</label><select id="${x}_blood">${opts(BLOOD, priv.blood, "Select")}</select></div>
     <div class="field full"><label for="${x}_addr">Address</label><textarea id="${x}_addr" rows="2" maxlength="300">${esc(priv.address || "")}</textarea></div>
     <div class="field full photo-field"><label for="${x}_photo">Profile photo</label><div class="photo-row"><img id="${x}_prev" class="photo-prev" alt="" ${safePhoto(pub.photo) ? `src="${safePhoto(pub.photo)}"` : "hidden"}><input id="${x}_photo" type="file" accept="image/*"></div></div>
@@ -2565,6 +2838,8 @@ async function openStaff(t, after) {
   const dlg = modal(`<div class="app-head">${safePhoto(t.photo) ? `<img src="${safePhoto(t.photo)}" alt="" class="avatar-lg">` : ""}<div><h3>${esc(t.name)}</h3><p>${esc([t.staffNo, t.designation || (t.role === "admin" ? "Administrator" : "Trainer")].filter(Boolean).join(" · "))} ${badge(t.active ? "active" : "inactive")}</p><p class="form-note">${esc(t.id)}</p></div></div>
     <dl class="info-grid">${row("Phone", t.phone)}${row("Speciality", t.speciality)}${row("Joined", t.joinDate && fmtDate(t.joinDate))}${row("Born", priv.dob && `${fmtDate(priv.dob)} (age ${ageOn(priv.dob)})`)}${row("Father / husband", priv.guardian)}${row("Qualification", priv.qualification)}${row("Experience", priv.experience)}${row("Salary", priv.salary ? money(priv.salary) + " a month" : "")}${row("Blood group", priv.blood)}${row("Address", priv.address)}
       <dt>CV</dt><dd>${cv ? `${cv.mime === "application/pdf" ? `<span class="pdf-chip">PDF</span>` : "Photo"} ${esc(cv.name || "")} · ${fmtDate(cv.at)} <button type="button" class="btn-link" id="cvOpen">Open</button> <button type="button" class="btn-link" id="cvDl">Download</button>` : "Not uploaded"}</dd></dl>
+    <h4 class="mini-h">Attendance</h4><div id="stCal"></div>
+    <div class="cta-row"><label class="inline-num">Mark present on <input type="date" id="stDay" max="${istDay()}" value="${istDay()}"></label><button type="button" class="btn btn-outline btn-sm" id="stMark">Mark present</button></div>
     <h4 class="mini-h">Letters &amp; ID card</h4>
     <div class="cta-row">${Object.entries(LETTERS).map(([k, v]) => `<button type="button" class="btn btn-outline btn-sm" data-letter="${k}">${v.label}</button>`).join("")}<button type="button" class="btn btn-outline btn-sm" id="stCard">Staff ID card</button></div>
     ${letters.length ? `<div class="mini-list">${letters.map((l, i) => `<div class="mini-row"><span><b>${esc((LETTERS[l.kind] || {}).label || l.kind)}</b><small>${esc(l.ref)} · ${fmtDate(l.date)} · by ${esc(l.by)}</small></span><button type="button" class="btn btn-outline btn-sm" data-relet="${i}">Download</button></div>`).join("")}</div>` : `<p class="form-note">No letters issued yet. Each letter gets a reference number (DSF/HR/year/no.) and is listed here.</p>`}
@@ -2580,6 +2855,9 @@ async function openStaff(t, after) {
   if ($("#cvOpen", dlg)) $("#cvOpen", dlg).onclick = () => { const u = URL.createObjectURL(blob()); window.open(u, "_blank", "noopener"); setTimeout(() => URL.revokeObjectURL(u), 60000); };
   if ($("#cvDl", dlg)) $("#cvDl", dlg).onclick = () => download(`cv-${t.staffNo || t.name}.${cv.mime === "application/pdf" ? "pdf" : "jpg"}`, blob());
   const files = wireStaffFiles("sf", $("#stFull", dlg));
+  mountStaffCalendar($("#stCal", dlg), t.id);
+  $("#stMark", dlg).onclick = (ev) => { const d = $("#stDay", dlg).value; if (!d || d > istDay()) return toast("Choose a date up to today.", "error");
+    busy(ev.currentTarget, "…", () => markStaffPresent(t, d)).then(() => { toast("Marked present."); mountStaffCalendar($("#stCal", dlg), t.id, d.slice(0, 7)); }).catch((e) => toast(errText(e), "error")); };
   $("#stCard", dlg).onclick = (ev) => busy(ev.currentTarget, "…", async () => {
     if (!t.staffNo) { t.staffNo = await nextStaffNo(); await F.updateDoc(F.doc(db, "staff", t.id), { staffNo: t.staffNo }); }
     const cvs = document.createElement("canvas"); cvs.width = 1012; cvs.height = 638;
@@ -2616,9 +2894,9 @@ function letterDialog(kind, t, priv, after) {
   const body = {
     joining: `<div class="field"><label for="lt_des">Designation *</label><input id="lt_des" maxlength="60" value="${esc(des)}"></div>
       <div class="field"><label for="lt_join">Date of joining *</label><input id="lt_join" type="date" value="${esc(t.joinDate || istDay())}"></div>
-      <div class="field"><label for="lt_sal">Monthly salary (₹)</label><input id="lt_sal" type="number" min="0" value="${esc(priv.salary || "")}"><p class="form-note">Leave blank to leave it out of the letter.</p></div>
-      <div class="field"><label for="lt_prob">Probation (months)</label><input id="lt_prob" type="number" min="0" max="12" value="3"></div>
-      <div class="field"><label for="lt_notice">Notice period (days)</label><input id="lt_notice" type="number" min="0" max="90" value="30"></div>
+      <div class="field"><label for="lt_sal">Monthly salary (₹)</label><input id="lt_sal" type="text" inputmode="numeric" autocomplete="off" min="0" value="${esc(priv.salary || "")}"><p class="form-note">Leave blank to leave it out of the letter.</p></div>
+      <div class="field"><label for="lt_prob">Probation (months)</label><input id="lt_prob" type="text" inputmode="numeric" autocomplete="off" min="0" max="12" value="3"></div>
+      <div class="field"><label for="lt_notice">Notice period (days)</label><input id="lt_notice" type="text" inputmode="numeric" autocomplete="off" min="0" max="90" value="30"></div>
       <div class="field full"><label for="lt_duty">Duty / batch timings</label><input id="lt_duty" maxlength="160" value="Morning and evening batches as assigned by the Director"></div>
       <div class="field full"><label for="lt_extra">Other terms <span class="hint">(one per line, optional)</span></label><textarea id="lt_extra" rows="3" maxlength="800"></textarea></div>`,
     experience: `<div class="field"><label for="lt_des">Designation *</label><input id="lt_des" maxlength="60" value="${esc(des)}"></div>
@@ -3089,18 +3367,18 @@ async function autopilotSection(box) {
       ${sw("enabled", "Autopilot on", "Master switch. When off, nothing below runs.")}
       <div class="ap-grid">
         ${sw("expireMembers", "Expire memberships", "Students whose “valid till” date has passed become inactive.")}
-        ${sw("closeSession", "Close the session when it ends", "After the session's end date plus the grace days below, admissions and check-in close.", `<span class="inline-num">Grace days <input type="number" id="ap_grace" min="0" max="60" value="${esc(cfg.graceDays)}"></span>`)}
-        ${sw("feeReminders", "Monthly subscription reminders", "Students who haven't paid this month get a reminder in their 🔔 (and email).", `<span class="inline-num">On day <input type="number" id="ap_feeday" min="1" max="28" value="${esc(cfg.feeDay)}"> of the month</span>`)}
+        ${sw("closeSession", "Close the session when it ends", "After the session's end date plus the grace days below, admissions and check-in close.", `<span class="inline-num">Grace days <input type="text" inputmode="numeric" autocomplete="off" id="ap_grace" min="0" max="60" value="${esc(cfg.graceDays)}"></span>`)}
+        ${sw("feeReminders", "Monthly subscription reminders", "Students who haven't paid this month get a reminder in their 🔔 (and email).", `<span class="inline-num">On day <input type="text" inputmode="numeric" autocomplete="off" id="ap_feeday" min="1" max="28" value="${esc(cfg.feeDay)}"> of the month</span>`)}
         ${sw("renewalReminders", "Membership renewal reminders", "7 days before “valid till”.")}
         ${sw("meetingReminders", "Meeting reminders", "Everyone invited is reminded the day before a parents' or trainers' meeting.")}
         ${sw("birthdayWishes", "Birthday wishes", "A happy-birthday note to each swimmer on the day.")}
         ${sw("cleanHolidays", "Tidy the holiday list", "Past holidays are removed from the website.")}
-        ${sw("deleteProofs", "Delete age proofs after admission", "Privacy: removes Aadhaar / birth certificate copies of approved students.", `<span class="inline-num">after <input type="number" id="ap_proofdays" min="1" max="365" value="${esc(cfg.proofDays)}"> days</span>`)}
+        ${sw("deleteProofs", "Delete age proofs after admission", "Privacy: removes Aadhaar / birth certificate copies of approved students.", `<span class="inline-num">after <input type="text" inputmode="numeric" autocomplete="off" id="ap_proofdays" min="1" max="365" value="${esc(cfg.proofDays)}"> days</span>`)}
         ${sw("cleanMessages", "Clear old notifications", "Messages older than 4 months are removed.")}
         ${sw("dataHealth", "Check all records every day", "Student IDs, trainers' list, bill numbers, fee heads, certificates and attendance are checked; problems appear in Overview → Data health.")}
         ${sw("autoFix", "Repair safe problems by itself", "Re-syncs the trainers' list, fills a missing “valid till” from the session, deletes age proofs that belong to no one. Every repair is written in the Activity log.")}
         ${sw("sealLog", "Seal the activity log daily", "Audit: each day's log gets a fingerprint (SHA-256). If anyone alters an old entry, Autopilot raises an alarm.")}
-        ${sw("absenceAlerts", "Check on absent students", "A friendly “we miss you” note (at most once a week) to active swimmers with no check-in.", `<span class="inline-num">after <input type="number" id="ap_absent" min="3" max="60" value="${esc(cfg.absenceDays)}"> days</span>`)}
+        ${sw("absenceAlerts", "Check on absent students", "A friendly “we miss you” note (at most once a week) to active swimmers with no check-in.", `<span class="inline-num">after <input type="text" inputmode="numeric" autocomplete="off" id="ap_absent" min="3" max="60" value="${esc(cfg.absenceDays)}"> days</span>`)}
         ${sw("staleApplications", "Follow up unfinished admissions", "Applicants who haven't paid the admission fee after a week get one reminder; after 60 days admins are told.")}
         ${sw("weeklyReport", "Weekly report (Mondays)", "Check-ins, new students and fees received last week, for admins.")}
         ${sw("monthlyReport", "Monthly accounts (1st of the month)", "Receipts, bill-number range, fee-head totals and cancelled receipts — ready for the auditor.")}
@@ -3126,7 +3404,8 @@ async function autopilotSection(box) {
   $("#apForm").addEventListener("submit", async (ev) => {
     ev.preventDefault(); const f = ev.target; formError(f, "");
     const d = {}; $$("[data-ap]", f).forEach((c) => (d[c.dataset.ap] = c.checked));
-    d.graceDays = Math.round(+$("#ap_grace").value); d.feeDay = Math.round(+$("#ap_feeday").value); d.proofDays = Math.round(+$("#ap_proofdays").value); d.absenceDays = Math.round(+$("#ap_absent").value); d.aiLanguage = $("#ap_lang").value;
+    const clamp = (id, lo, hi, dflt) => { const v = Math.round(+$(id).value); return Number.isFinite(v) && $(id).value !== "" ? Math.min(hi, Math.max(lo, v)) : dflt; };
+    d.graceDays = clamp("#ap_grace", 0, 60, 7); d.feeDay = clamp("#ap_feeday", 1, 28, 5); d.proofDays = clamp("#ap_proofdays", 1, 365, 30); d.absenceDays = clamp("#ap_absent", 3, 60, 7); d.aiLanguage = $("#ap_lang").value;
     if (!(d.absenceDays >= 3 && d.absenceDays <= 60)) return formError(f, "Absence days must be 3 to 60.");
     if (!(d.graceDays >= 0 && d.graceDays <= 60)) return formError(f, "Grace days must be 0 to 60.");
     if (!(d.feeDay >= 1 && d.feeDay <= 28)) return formError(f, "Reminder day must be 1 to 28.");
@@ -3289,7 +3568,7 @@ async function websiteSection(box) {
 
 // ---------- Settings → Backup
 async function backup(photos, out) {
-  const cols = ["students", "roster", "payments", "attendance", "certificates", "cert_public", "notices", "magazine", "staff", "staff_private", "staff_letters", "charges", "settings", "sessions", "meta", "public"];
+  const cols = ["students", "roster", "payments", "attendance", "certificates", "cert_public", "notices", "magazine", "staff", "staff_private", "staff_letters", "staff_attendance", "charges", "settings", "sessions", "meta", "public"];
   const data = { app: "Dreamer Swimming Foundation", exportedAt: new Date().toISOString(), exportedBy: user.email, collections: {} };
   for (const c of cols) {
     out.textContent = `Reading ${c}…`;
@@ -3403,19 +3682,19 @@ async function tSettings(p) {
     <form class="form-card wide" id="set-admissions" novalidate><h3>Admissions</h3>
       ${chk("p_open", pt.admissionsOpen, "Accept new applications", "When off, new students see a “closed” message. Students who already applied are not affected.")}
       <div class="field"><label for="p_note">Message when closed</label><input id="p_note" maxlength="300" value="${esc(pt.admissionsNote)}" placeholder="e.g. New batches open on 1 April. Call us to join the waiting list."></div>
-      <div class="form-grid"><div class="field"><label for="p_valid">Membership valid for (months)</label><input id="p_valid" type="number" min="1" max="24" value="${esc(pt.validityMonths)}"><p class="form-note">Default “valid till” date when you approve an admission.</p></div></div>
+      <div class="form-grid"><div class="field"><label for="p_valid">Membership valid for (months)</label><input id="p_valid" type="text" inputmode="numeric" autocomplete="off" min="1" max="24" value="${esc(pt.validityMonths)}"><p class="form-note">Default “valid till” date when you approve an admission.</p></div></div>
       ${chk("p_proof", pt.autoDeleteProof, "Delete age proof automatically after approval", "Recommended for privacy. The form keeps only the document type.")}
       <div class="cta-row"><button class="btn btn-coral" type="submit">Save admissions</button></div></form>
     <form class="form-card wide" id="set-payments" novalidate><h3>Payments</h3>
       ${chk("p_sub", pt.monthlySub === true, "Collect a monthly subscription", "Off by default. When on, the Overview lists students who haven't paid this month and Autopilot can send reminders.")}<div class="form-grid">
-      <div class="field"><label for="s_adm">Admission Fees (₹)</label><input id="s_adm" type="number" min="0" step="1" value="${esc(fees.admission || "")}"></div>
-      <div class="field"><label for="s_mon">Subscription, per month (₹)</label><input id="s_mon" type="number" min="0" step="1" value="${esc(fees.monthly || "")}"></div>
+      <div class="field"><label for="s_adm">Admission Fees (₹)</label><input id="s_adm" type="text" inputmode="numeric" autocomplete="off" min="0" step="1" value="${esc(fees.admission || "")}"></div>
+      <div class="field"><label for="s_mon">Subscription, per month (₹)</label><input id="s_mon" type="text" inputmode="numeric" autocomplete="off" min="0" step="1" value="${esc(fees.monthly || "")}"></div>
       <div class="field"><label for="p_upi">UPI ID</label><input id="p_upi" maxlength="60" autocomplete="off" value="${esc(pt.upiId || CFG.upiId || "")}" placeholder="name@okhdfcbank"></div>
       <div class="field"><label for="p_upiname">Name shown to payer</label><input id="p_upiname" maxlength="60" value="${esc(pt.upiName || CFG.upiName || "")}"></div>
-      <div class="field"><label for="s_bill">Next bill (receipt) number</label><input id="s_bill" type="number" min="1" step="1" value="${esc((cnt.bill || 0) + 1)}"><p class="form-note">Continue from your paper bill book.</p></div></div>
+      <div class="field"><label for="s_bill">Next bill (receipt) number</label><input id="s_bill" type="text" inputmode="numeric" autocomplete="off" min="1" step="1" value="${esc((cnt.bill || 0) + 1)}"><p class="form-note">Continue from your paper bill book.</p></div></div>
       <p class="form-note">Leave a fee blank if the amount varies. Students then enter the amount you tell them. A package's own fees (below) come first; these are used when a package has none.</p>
-      <h4 class="mini-h">Batch packages</h4>
-      <p class="form-note">Students choose a package on the admission form and then one of its batch times. Write one batch per line, with the days if it isn't every day — e.g. <code>Tue · Thu · Sat — Morning 7:20 AM</code> or <code>Sunday — Morning 6:00 AM</code>.</p>
+      <h4 class="mini-h">Packages</h4>
+      <p class="form-note">Students choose a package on the admission form (each student can have a different one). Write the package name and its fees. Batch times, their student limit and trainers are set in the <a href="#batches" data-go="batches">Batches</a> tab.</p>
       <div id="pkgList" class="pkg-list"></div>
       <div class="cta-row"><button type="button" class="btn btn-outline btn-sm" id="pkgAdd">＋ Add package</button></div>
       <div class="cta-row"><button class="btn btn-coral" type="submit">Save payments</button></div></form>
@@ -3425,7 +3704,7 @@ async function tSettings(p) {
       <p class="form-note">Students must be within ${CHECKIN_RADIUS_M} m of the check-in point. Set the point and print the QR in the Attendance tab.</p>
       <div class="cta-row"><button class="btn btn-coral" type="submit">Save attendance</button></div></form>
     <form class="form-card wide" id="set-security" novalidate><h3>Security</h3>
-      <div class="form-grid"><div class="field"><label for="p_idle">Sign staff out after inactivity (minutes)</label><input id="p_idle" type="number" min="0" max="240" value="${esc(pt.staffIdleMin)}"><p class="form-note">0 = never. Recommended: 15–30.</p></div></div>
+      <div class="form-grid"><div class="field"><label for="p_idle">Sign staff out after inactivity (minutes)</label><input id="p_idle" type="text" inputmode="numeric" autocomplete="off" min="0" max="240" value="${esc(pt.staffIdleMin)}"><p class="form-note">0 = never. Recommended: 15–30.</p></div></div>
       ${chk("p_tpub", pt.trainersPublish, "Trainers can post notices and magazine items", "When off, trainers only see Attendance.")}
       <ul class="plain-list sec-list"><li>Staff are signed out when the browser closes unless they tick “Keep me signed in”.</li><li>Only active students can check in, once a day, within ${CHECKIN_RADIUS_M} m; the database rejects everything else.</li><li>Age proofs and student contact details are visible to administrators only.</li><li>Every important staff action is recorded in the Activity log, which nobody can edit or delete.</li></ul>
       <div class="cta-row"><button class="btn btn-coral" type="submit">Save security</button></div></form>
@@ -3442,10 +3721,10 @@ async function tSettings(p) {
       <div id="logOut"></div><div class="cta-row"><button type="button" class="btn btn-outline btn-sm" id="logMore" hidden>Load more</button></div></section>
     <section class="form-card wide danger-zone" id="set-start-fresh"><h3>Start fresh</h3>
       <p class="form-note">Removes test or old records so you can start the real season. Staff accounts, settings, fees, the check-in QR and the Activity log are kept. <b>This can't be undone.</b> Download CSV exports first if you need them.</p>
-      <div class="fresh-list">${FRESH.map(([k, l]) => `<label><input type="checkbox" data-fresh="${k}" checked> ${esc(l)}</label>`).join("")}<label><input type="checkbox" id="freshCnt" checked> Restart student ID and bill numbers</label></div>
+      <div class="fresh-list">${FRESH.map(([k, l]) => `<label><input type="checkbox" data-fresh="${k}" checked> ${esc(l)}</label>`).join("")}${A.portal.liveSince ? "" : `<label><input type="checkbox" data-fresh="payments"> <b>Test payments and receipts</b> — only possible once, before going live. After this, Bill No. starts again from 1 and real receipts can never be deleted.</label>`}<label><input type="checkbox" id="freshCnt" checked> Restart application / Student ID and bill numbers from 1</label></div>
       <div class="field"><label for="freshTxt">Type <b>START FRESH</b> to confirm</label><input id="freshTxt" autocomplete="off" spellcheck="false"></div>
       <div class="cta-row"><button type="button" class="btn btn-outline danger" id="freshGo" disabled>Delete selected data</button></div><p class="form-note" id="freshOut" aria-live="polite"></p>
-      <p class="form-note"><b>Not included, by law:</b> payments and receipts (books of account are kept for 8 years) and the Activity log. Cancel a wrong receipt from Payments instead.</p></section>
+      <p class="form-note"><b>Not included, by law:</b> ${A.portal.liveSince ? `real payments and receipts (live since ${fmtDate(A.portal.liveSince)}; books of account are kept for 8 years)` : "real payments once you go live (books of account are kept for 8 years)"} and the Activity log. Cancel a wrong receipt from Payments instead.</p></section>
     <section class="form-card wide" id="set-about"><h3>About this app</h3>
       <p><b>Dreamer Swimming Foundation portal</b> · version ${APP_VERSION}</p>
       <p class="form-note">Designed, developed and maintained by <a href="https://sriparnainfotech.com/" target="_blank" rel="noopener"><b>SRIPARNA INFOTECH</b></a>, Barasat.</p>
@@ -3473,28 +3752,26 @@ async function tSettings(p) {
   });
   const pkgCard = (k = {}) => `<fieldset class="pkg-card"><div class="form-grid">
       <div class="field"><label>Package name *</label><input data-k="name" maxlength="40" value="${esc(k.name || "")}" placeholder="e.g. 3 days a week"></div>
-      <div class="field"><label>Days a week</label><input data-k="days" type="number" min="1" max="7" value="${esc(k.days || "")}"></div>
-      <div class="field"><label>Admission fees (₹)</label><input data-k="admission" type="number" min="0" step="1" value="${esc(k.admission || "")}"></div>
-      <div class="field"><label>Monthly fees (₹)</label><input data-k="monthly" type="number" min="0" step="1" value="${esc(k.monthly || "")}"></div>
-      <div class="field full"><label>Batch times <span class="hint">(one per line)</span></label><textarea data-k="batches" rows="4" maxlength="1500">${esc((k.batches || []).join("\n"))}</textarea></div>
+      <div class="field"><label>Days a week</label><input data-k="days" type="text" inputmode="numeric" autocomplete="off" min="1" max="7" value="${esc(k.days || "")}"></div>
+      <div class="field"><label>Admission fees (₹)</label><input data-k="admission" type="text" inputmode="numeric" autocomplete="off" min="0" step="1" value="${esc(k.admission || "")}"></div>
+      <div class="field"><label>Monthly fees (₹)</label><input data-k="monthly" type="text" inputmode="numeric" autocomplete="off" min="0" step="1" value="${esc(k.monthly || "")}"></div>
     </div><div class="cta-row"><button type="button" class="btn-link danger-t" data-pkgdel>Remove this package</button></div></fieldset>`;
   $("#pkgList").innerHTML = pkgList(fees).map(pkgCard).join("");
+  $$("[data-go]", p).forEach((b) => (b.onclick = (e) => { e.preventDefault(); showTab(b.dataset.go); }));
   const wirePkgDel = () => $$("[data-pkgdel]", p).forEach((b) => (b.onclick = () => b.closest(".pkg-card").remove()));
   wirePkgDel();
-  $("#pkgAdd").onclick = () => { $("#pkgList").insertAdjacentHTML("beforeend", pkgCard({ batches: [] })); wirePkgDel(); $("#pkgList .pkg-card:last-child [data-k=name]").focus(); };
+  $("#pkgAdd").onclick = () => { $("#pkgList").insertAdjacentHTML("beforeend", pkgCard({})); wirePkgDel(); $("#pkgList .pkg-card:last-child [data-k=name]").focus(); };
   $("#set-payments").addEventListener("submit", async (ev) => {
     ev.preventDefault(); const f = ev.target; formError(f, "");
     const n = (v) => (v === "" ? null : Math.max(0, Math.round(+v)));
     const packages = [];
     for (const c of $$(".pkg-card", f)) {
       const g = (k) => $(`[data-k=${k}]`, c).value.trim();
-      const k = { name: g("name"), days: n(g("days")), admission: n(g("admission")), monthly: n(g("monthly")), batches: [...new Set(g("batches").split(/\n+/).map((x) => x.trim()).filter(Boolean))] };
-      if (!k.name && !k.batches.length) continue;
+      const k = { name: g("name"), days: n(g("days")), admission: n(g("admission")), monthly: n(g("monthly")) };
+      if (!k.name && k.admission == null && k.monthly == null) continue;
       if (k.name.length < 2) return formError(f, "Every package needs a name (for example “3 days a week”).");
       if (packages.some((x) => x.name === k.name)) return formError(f, `Two packages are called “${k.name}”. Give each a different name.`);
       if (k.days != null && !(k.days >= 1 && k.days <= 7)) return formError(f, `${k.name}: days a week must be 1 to 7.`);
-      if (!k.batches.length) return formError(f, `${k.name}: add at least one batch time.`);
-      if (k.batches.length > 20 || k.batches.some((b) => b.length > 60)) return formError(f, `${k.name}: up to 20 batch times, each at most 60 characters.`);
       packages.push(k);
     }
     const upi = $("#p_upi").value.trim(), upiName = $("#p_upiname").value.trim(), bill = Math.round(+$("#s_bill").value);
@@ -3511,7 +3788,7 @@ async function tSettings(p) {
         await b.commit();
       });
       Object.assign(A.portal, { upiId: upi, upiName, monthlySub: $("#p_sub").checked }); applyPortal(A.portal); cnt.bill = bill - 1;
-      A.fees = { admission: n($("#s_adm").value), monthly: n($("#s_mon").value), packages }; S.fees = A.fees; syncBatches(A.fees);
+      A.fees = { admission: n($("#s_adm").value), monthly: n($("#s_mon").value), packages }; S.fees = A.fees;
       logAct("Changed settings", "Payments", `fees ${$("#s_adm").value}/${$("#s_mon").value}, packages ${packages.map((k) => `${k.name} ${k.admission || "-"}/${k.monthly || "-"}`).join("; ")}, UPI ${upi || "-"}, next bill ${bill}`); toast("Payments saved.");
     } catch (e) { formError(f, errText(e)); }
   });
