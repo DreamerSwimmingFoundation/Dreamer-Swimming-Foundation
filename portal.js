@@ -9,7 +9,7 @@ const FBC = CFG.firebase || {};
 const root = document.getElementById("app");
 const KIND = root ? root.dataset.portal : "";
 
-const APP_VERSION = "3.4.1";
+const APP_VERSION = "3.4.2";
 const RULES_VERSION = "v3-4";   // must match match /rulescheck/{v} in firestore.rules
 // addresses the site used before dreamerswimmingfoundation.org (printed QR posters still point there)
 const OLD_ORIGINS = ["https://raja2025-tech.github.io", "https://dreamerswimmingfoundation.github.io"];
@@ -1609,8 +1609,9 @@ function verifyPage() {
 //  STAFF PORTAL
 // =====================================================================
 const A = { staff: null, role: "", tab: "", students: null, payments: null, staffList: null, certs: null, roster: null };
-const TABS_ADMIN = [["overview", "Overview"], ["applications", "Applications"], ["payments", "Payments"], ["students", "Students"], ["batches", "Batches"],
-  ["attendance", "Attendance"], ["messages", "Messages"], ["certificates", "Certificates"], ["trainers", "Staff"], ["magazine", "Magazine"], ["notices", "Notices"], ["settings", "Settings"]];
+// in the order of the office's work: people → money → staff → communication → settings
+const TABS_ADMIN = [["overview", "Overview"], ["applications", "Applications"], ["students", "Students"], ["batches", "Batches"], ["attendance", "Attendance"],
+  ["payments", "Payments"], ["certificates", "Certificates"], ["trainers", "Staff"], ["messages", "Messages"], ["notices", "Notices"], ["magazine", "Magazine"], ["settings", "Settings"]];
 const TABS_TRAINER = [["home", "My dashboard"], ["attendance", "Students' attendance"], ["messages", "Messages"], ["magazine", "Magazine"], ["notices", "Notices"]];
 const trainerTabs = () => (A.portal && A.portal.trainersPublish === false ? TABS_TRAINER.slice(0, 2) : TABS_TRAINER);
 
@@ -1663,6 +1664,7 @@ async function staffPortal() {
 async function showTab(t) {
   A.tab = t; history.replaceState(null, "", "#" + t);
   $$("[data-tab]").forEach((b) => b.setAttribute("aria-selected", b.dataset.tab === t));
+  const sel = $(`[data-tab="${t}"]`); if (sel && sel.scrollIntoView) try { sel.scrollIntoView({ block: "nearest", inline: "center" }); } catch (e) { /* old browsers */ }
   const p = $("#panel"); p.innerHTML = `<p class="form-note">Loading…</p>`;
   const warn = () => { if (A.rulesOld && A.role === "admin" && !$(".rules-warn", p)) p.insertAdjacentHTML("afterbegin", `<p class="callout bad rules-warn"><b>The Firestore security rules are out of date.</b> New features (adding staff with profile and CV, batches, dues, trainer check-in) are refused until the latest rules are published: Firebase console → Firestore Database → Rules → paste <a href="https://github.com/DreamerSwimmingFoundation/Dreamer-Swimming-Foundation/blob/main/firestore.rules" target="_blank" rel="noopener">firestore.rules</a> → Publish. Then reload this page.</p>`); };
   try { await ({ overview: tOverview, applications: tApplications, payments: tPayments, students: tStudents, batches: tBatches, home: tHome, attendance: tAttendance, certificates: tCertificates, trainers: tTrainers, magazine: tMagazine, notices: tNotices, messages: tMessages, settings: tSettings })[t](p); }
@@ -2536,8 +2538,9 @@ async function tTrainers(p) {
       ${staffProfileFields({}, {}, "t")}
     </div><div class="cta-row"><button class="btn btn-coral" type="submit">Add staff member</button></div></form></details>
     <section class="form-card wide"><h3>Staff (${list.length})</h3><p class="form-note">${plural(list.filter((t) => t.active).length, "active member")} · ${plural(list.filter((t) => t.role === "admin").length, "administrator")}. To change someone's Gmail address, add them again with the new address and remove the old entry.</p>${list.map((t, i) => `<div class="mini-row staff-row" data-id="${esc(t.id)}"><span><span class="sl">${i + 1}</span>${safePhoto(t.photo) ? `<img src="${safePhoto(t.photo)}" alt="" class="avatar">` : ""}<b>${esc(t.name)}</b> ${badge(t.active ? "active" : "inactive")} <small>${[t.staffNo, t.designation, t.id, t.phone, t.speciality, t.joinDate && "joined " + fmtDate(t.joinDate)].filter(Boolean).map(esc).join(" · ")}</small><small class="att-line">${attToday(t.id) ? `<span class="badge ok">In today ${fmtTime(attToday(t.id).at)}</span>` : t.active ? `<span class="badge">Not in today</span>` : ""} ${attN(t.id)} day${attN(t.id) === 1 ? "" : "s"} this month${theirBatches(t.id).length ? " · Batches: " + esc(theirBatches(t.id).join(", ")) : ""}</small></span>
-      <span class="row-actions"><select data-role aria-label="Role"${t.id === user.email.toLowerCase() ? " disabled" : ""}><option value="trainer"${t.role === "trainer" ? " selected" : ""}>Trainer</option><option value="admin"${t.role === "admin" ? " selected" : ""}>Administrator</option></select>
-      ${t.active && !attToday(t.id) ? `<button type="button" class="btn btn-outline btn-sm" data-here>Mark present</button>` : ""}<button type="button" class="btn btn-solid btn-sm" data-prof>Profile &amp; letters</button>${t.id === user.email.toLowerCase() ? `<small>You</small>` : `<button type="button" class="btn btn-outline btn-sm" data-act>${t.active ? "Deactivate" : "Activate"}</button><button type="button" class="btn btn-outline btn-sm danger" data-del>Remove</button>`}</span></div>`).join("")}</section>`;
+      <span class="staff-acts"><select data-role aria-label="Role"${t.id === user.email.toLowerCase() ? " disabled" : ""}><option value="trainer"${t.role === "trainer" ? " selected" : ""}>Trainer</option><option value="admin"${t.role === "admin" ? " selected" : ""}>Administrator</option></select>
+      ${t.active && !attToday(t.id) ? `<button type="button" class="btn btn-outline btn-sm" data-here>Mark present</button>` : `<span class="act-gap" aria-hidden="true"></span>`}<button type="button" class="btn btn-solid btn-sm" data-prof>Profile &amp; letters</button>
+      ${t.id === user.email.toLowerCase() ? `<span class="you-tag">You</span>` : `<details class="more-menu"><summary class="btn btn-outline btn-sm" aria-label="More actions for ${esc(t.name)}">⋯</summary><div class="more-pop"><button type="button" data-act>${t.active ? "Deactivate" : "Activate"}</button><button type="button" class="danger-t" data-del>Remove from staff</button></div></details>`}</span></div>`).join("")}</section>`;
   const addFiles = wireStaffFiles("t", $("#staffForm"));
   $("#staffForm").addEventListener("submit", async (ev) => {
     ev.preventDefault(); const f = ev.target; formError(f, "");
@@ -3250,7 +3253,7 @@ async function settingsBoard(box, fees) {
     tile("admissions", "📝", "Admissions", A.portal.admissionsOpen ? "Open" : "Closed", A.portal.admissionsOpen ? "ok" : "muted"),
     tile("attendance", "📍", "QR check-in", A.portal.checkinOpen ? "On" : "Off", A.portal.checkinOpen ? "ok" : "muted"),
     (() => { const ks = pkgList(fees).filter((k) => +k.admission > 0), any = (fees && fees.admission) || ks.length;
-      return tile("payments", "💳", "Fees", ks.length ? ks.map((k) => `${k.name}: ₹${Number(k.admission).toLocaleString("en-IN")}`).join(" · ") : fees && fees.admission ? `₹${Number(fees.admission).toLocaleString("en-IN")}${A.portal.monthlySub ? ` · ₹${fees.monthly || "—"}/month` : " · no monthly"}` : "Not set", any ? "ok" : "warn"); })(),
+      return tile("payments", "💳", "Fees", ks.length ? ks.map((k) => `<span class="st-row">${esc(k.name)} <i>₹${Number(k.admission).toLocaleString("en-IN")}</i></span>`).join("") : fees && fees.admission ? `₹${Number(fees.admission).toLocaleString("en-IN")}${A.portal.monthlySub ? ` · ₹${fees.monthly || "—"}/month` : " · no monthly"}` : "Not set", any ? "ok" : "warn"); })(),
     tile("autopilot", "✨", "AI insights", ap.cfg && ap.cfg.ai === false ? "Off" : ap.status && (ap.status.aiKey || (ap.status.ai && ap.status.ai.text)) ? (ap.status.aiNote && !(ap.status.ai && ap.status.ai.text) ? "Waiting for Gemini" : "On") : "Not connected", ap.cfg && ap.cfg.ai === false ? "muted" : ap.status && (ap.status.aiKey || (ap.status.ai && ap.status.ai.text)) ? "ok" : "muted"),
     tile("notifications", "🔔", "Phone alerts", pushConfigured() ? "Ready" : "Not set up", pushConfigured() ? "ok" : "warn"),
   ].join("");
