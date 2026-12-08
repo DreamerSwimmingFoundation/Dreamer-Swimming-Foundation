@@ -1472,4 +1472,10 @@ a.seo-card:hover{ border-color:var(--coral, #FF6B4D); }
 @media (min-width:1180px){ .tabs{ grid-template-columns:repeat(12, minmax(0,1fr)); } .tabs button{ font-size:0.84rem; padding:9px 4px; } }
 /* a trainer has a single tab: no tab bar needed */
 .tabs:has(> button:only-child){ display:none; }
+.notice-view{ padding:16px 0; border-bottom:1px solid rgba(6,34,43,0.08); }
+.notice-view:last-child{ border-bottom:0; }
+.notice-view h4{ margin:4px 0 6px; font-size:1.05rem; }
+.notice-view.imp h4{ color:#b4361f; }
 .callout{ overflow-wrap:anywhere; }
+@media (min-width:821px){ .tabs:has(> button:nth-child(2):last-child){ grid-template-columns:repeat(2, minmax(0, 180px)); } }
+@media (max-width:820px){ .tabs:has(> button:nth-child(2):last-child) button{ flex:1; } }

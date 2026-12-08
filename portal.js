@@ -9,7 +9,7 @@ const FBC = CFG.firebase || {};
 const root = document.getElementById("app");
 const KIND = root ? root.dataset.portal : "";
 
-const APP_VERSION = "3.4.3";
+const APP_VERSION = "3.4.4";
 const RULES_VERSION = "v3-4";   // must match match /rulescheck/{v} in firestore.rules
 // addresses the site used before dreamerswimmingfoundation.org (printed QR posters still point there)
 const OLD_ORIGINS = ["https://raja2025-tech.github.io", "https://dreamerswimmingfoundation.github.io"];
@@ -1612,8 +1612,8 @@ const A = { staff: null, role: "", tab: "", students: null, payments: null, staf
 // in the order of the office's work: people → money → staff → communication → settings
 const TABS_ADMIN = [["overview", "Overview"], ["applications", "Applications"], ["students", "Students"], ["batches", "Batches"], ["attendance", "Attendance"],
   ["payments", "Payments"], ["certificates", "Certificates"], ["trainers", "Staff"], ["messages", "Messages"], ["notices", "Notices"], ["magazine", "Magazine"], ["settings", "Settings"]];
-// trainers see only their own dashboard (check-in, attendance calendar, their batches)
-const TABS_TRAINER = [["home", "My dashboard"]];
+// trainers see only their own dashboard (check-in, attendance calendar, their batches) and the notice board (read only)
+const TABS_TRAINER = [["home", "My dashboard"], ["notices", "Notices"]];
 const trainerTabs = () => TABS_TRAINER;
 
 
@@ -3218,6 +3218,10 @@ async function magazinePage(dbOrNull) {
 async function tNotices(p) {
   const s = await F.getDocs(F.query(F.collection(db, "notices"), F.orderBy("createdAt", "desc"), F.limit(50)));
   const list = s.docs.map((d) => Object.assign({ id: d.id }, d.data()));
+  if (A.role !== "admin") {
+    p.innerHTML = `<section class="form-card wide"><div class="sec-head"><h3>Notice board</h3><a class="btn btn-outline btn-sm" href="notices" target="_blank" rel="noopener">Open public page</a></div>${list.length ? list.map((n) => `<article class="notice-view${n.important ? " imp" : ""}"><p class="form-note">${fmtDate(n.createdAt)}${n.important ? ` <span class="badge warn">Important</span>` : ""}</p><h4>${esc(n.title)}</h4>${msgBodyHtml(n.text)}</article>`).join("") : `<p class="empty">No notices yet.</p>`}</section>`;
+    return;
+  }
   p.innerHTML = `<details class="form-card wide fold" id="noticeFold"><summary class="fold-sum"><span class="fold-plus" aria-hidden="true">＋</span> Post a notice</summary><form id="noticeForm" novalidate><div class="form-grid">
       <div class="field full"><label for="n_title">Title *</label><input id="n_title" maxlength="120"></div>
       <div class="field full"><label for="n_text">Message *</label><textarea id="n_text" rows="4" maxlength="2000"></textarea></div>
