@@ -97,6 +97,21 @@ Check these in order:
 
 **Re-publish `firestore.rules` after this update** (Firebase console → Firestore → Rules → paste → Publish). Until then new admission forms, dues and staff profiles are refused by the old rules.
 
+## Batches, trainers and going live (v3.4)
+
+- **Batches tab** (admins): every batch time with its student limit (20 by default, change it per batch), the trainers who take it, and its student list. Full batches can't be chosen when approving an admission or moving a student. Students can ask to change batch from the Student portal; requests appear at the top of the Batches tab.
+- **Packages** (Settings → Payments) now hold only the name and fees.
+- **Trainer portal**: a trainer's Staff login opens *My dashboard* — QR check-in (same poster, same 20 m rule as students), a monthly attendance calendar and their batches. Admins see each trainer's days in the Staff tab (and can mark someone present).
+- **Going live**: Settings → Start fresh → tick *Test payments and receipts* (and *Restart application / Student ID and bill numbers*). This is possible once; after it, receipts can never be deleted and Bill No. / Student ID start from 1.
+
+## Google reviews (daily)
+
+`.github/workflows/reviews.yml` runs every morning and updates the rating, review count and latest reviews on the home page (`assets/reviews.json`). Turn it on: Google Cloud console (the Firebase project) → enable **Places API (New)** → create an API key restricted to that API → GitHub → Settings → Secrets → Actions → add `GOOGLE_PLACES_API_KEY` (optional `GOOGLE_PLACE_ID`). Then Actions → *Google reviews* → Run workflow once.
+
+## SEO pages
+
+Landing pages: `swimming-classes-barasat`, `kids-swimming-lessons`, `adult-swimming-lessons`, `competitive-swimming`, `lifeguard-first-aid-training`, `service-areas`, `about` — each with its own title, description, breadcrumbs and Service / FAQ structured data, linked from the footer and listed in `sitemap.xml`. After a deploy, submit the sitemap in Google Search Console.
+
 ## Custom domain (dreamerswimmingfoundation.org)
 
 1. **Buy the domain** (`.org` recommended for a foundation) at any registrar.

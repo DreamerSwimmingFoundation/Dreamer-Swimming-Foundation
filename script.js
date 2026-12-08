@@ -2650,3 +2650,35 @@ if ("serviceWorker" in navigator && window.isSecureContext) {
     box.querySelectorAll(".reveal").forEach(function (r) { r.classList.add("is-visible"); });
   });
 })();
+
+// ---------- Google reviews: rating and latest reviews, refreshed every morning by .github/workflows/reviews.yml
+(function () {
+  var box = document.getElementById('gReviews');
+  if (!box || !window.fetch) return;
+  fetch('assets/reviews.json', { cache: 'no-cache' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+    if (!j || !(j.rating > 0)) return;
+    var R = Number(j.rating).toFixed(1), N = Number(j.count).toLocaleString('en-IN');
+    var set = function (sel, html) { document.querySelectorAll(sel).forEach(function (el) { el.innerHTML = html; }); };
+    set('.rating-big', R + '<span>★</span>');
+    set('.rating-title', 'Rated ' + R + ' out of 5 on Google');
+    set('.rating-sub', 'Based on ' + N + ' reviews from swimmers and parents in Barasat.');
+    document.querySelectorAll('.stat-num').forEach(function (el) { if (el.querySelector('.stat-star')) el.innerHTML = R + '<span class="stat-star">★</span>'; });
+    document.querySelectorAll('.stat-label').forEach(function (el) { if (/Google rating/.test(el.textContent)) el.innerHTML = 'Google rating<br>' + N + ' reviews'; });
+    if (j.url) { var a = document.getElementById('gReviewsLink'); if (a) a.href = j.url; }
+    var list = (j.reviews || []).slice(0, 6);
+    if (!list.length) return;
+    var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+    var safeUrl = function (u) { return /^https:\/\//.test(u || '') ? u : ''; };
+    box.innerHTML = list.map(function (r) {
+      var photo = /^https:\/\/[a-z0-9.-]*(googleusercontent|ggpht)\.com\//.test(r.photo || '') ? r.photo : '';
+      return '<figure class="g-review">' +
+        '<div class="g-who">' + (photo ? '<img src="' + esc(photo) + '" alt="" width="40" height="40" loading="lazy" referrerpolicy="no-referrer">' : '<span class="g-ini" aria-hidden="true">' + esc((r.author || '?').charAt(0)) + '</span>') +
+        '<div><b>' + (safeUrl(r.authorUrl) ? '<a href="' + esc(r.authorUrl) + '" target="_blank" rel="noopener nofollow">' + esc(r.author) + '</a>' : esc(r.author)) + '</b>' +
+        '<span class="g-stars" aria-label="' + esc(r.rating) + ' out of 5 stars">' + '★★★★★'.slice(0, Math.round(r.rating)) + '<i>' + '★★★★★'.slice(0, 5 - Math.round(r.rating)) + '</i></span>' +
+        '<small>' + esc(r.when) + '</small></div></div>' +
+        '<blockquote>' + esc(r.text) + '</blockquote></figure>';
+    }).join('');
+    box.hidden = false;
+    var at = document.getElementById('gAttrib'); if (at) at.hidden = false;
+  }).catch(function () { /* keep the numbers already in the page */ });
+})();

@@ -1,0 +1,32 @@
+name: Google reviews
+# Every morning: reads the Google Business rating and latest reviews and updates the website if they changed.
+# Turn on by adding the repository secret GOOGLE_PLACES_API_KEY (Places API (New) enabled in Google Cloud).
+on:
+  schedule:
+    - cron: "47 0 * * *"    # about 6:17 AM India time
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: reviews
+  cancel-in-progress: false
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - name: Check Google reviews
+        env:
+          GOOGLE_PLACES_API_KEY: ${{ secrets.GOOGLE_PLACES_API_KEY }}
+          GOOGLE_PLACE_ID: ${{ secrets.GOOGLE_PLACE_ID }}
+        run: node tools/reviews.mjs
+      - name: Publish if anything changed
+        run: |
+          if git diff --quiet; then echo "No change."; exit 0; fi
+          git config user.name "dsf-reviews"; git config user.email "reviews@users.noreply.github.com"
+          git add -A assets/reviews.json *.html
+          git commit -m "Google reviews: $(node -e 'const j=require("./assets/reviews.json");console.log(j.rating+"★, "+j.count+" reviews")')"
+          git push
