@@ -1,0 +1,574 @@
+commit 51417412cda98affc82c1bf15efe7e1c66a1089e on main — Tue Dec  8 14:56:51 UTC 2026
+outcome: success
+PASS  new student can submit a complete admission form
+PASS  under-5 application is refused
+PASS  application without age-proof type is refused
+PASS  application with bad pin code is refused
+PASS  nobody can apply while admissions are closed
+PASS  a student can't make themself active
+PASS  a student can't read another student
+PASS  a student can read their own record
+PASS  an active student can't change their program
+PASS  an active student can update their phone
+PASS  trainers can't read student contact details
+PASS  trainers can read the roster
+PASS  a student can't list all students
+PASS  admin can list students
+PASS  a former student can ask for re-admission
+PASS  …and cancel the request
+PASS  a former student can't re-activate themself
+PASS  re-admission can't change the Student ID
+PASS  an applicant can upload their age proof
+PASS  an age proof must be an image or PDF
+PASS  nobody else can read an age proof
+PASS  trainers can't read age proofs
+PASS  admin can read age proofs
+PASS  an active student can't replace their age proof
+PASS  a student can submit a UPI payment
+PASS  the same UTR can't be submitted twice
+PASS  payment id must match the UTR
+PASS  UTR must be 12 digits
+PASS  unknown fee head is refused
+PASS  a student can't mark a payment as verified
+PASS  a student can't verify their own payment later
+PASS  someone else can't read the payment
+PASS  admin can verify a payment
+PASS  check-in 50 m away is refused
+PASS  check-in with a wrong QR code is refused
+PASS  check-in for another day is refused
+PASS  check-in is refused while QR check-in is switched off
+PASS  check-in is refused on a pool holiday
+PASS  an inactive student can't check in
+PASS  an active student within 20 m checks in
+PASS  a second check-in the same day is refused
+PASS  a trainer can mark a student present by hand
+PASS  a trainer can't mark attendance in someone else's name
+PASS  students can't read the QR code
+PASS  trainers can't replace the QR code
+PASS  admin can replace the QR code
+PASS  a student reads messages for all students
+PASS  a student reads messages for their batch
+PASS  a student can't read another batch's messages
+PASS  a student reads their own reminders
+PASS  a student can't read someone else's reminders
+PASS  a student can't read staff messages
+PASS  a stranger can't read student messages
+PASS  admin can call a parents' meeting
+PASS  a meeting link must be https
+PASS  a trainer can't call a trainers' meeting
+PASS  nobody can send in someone else's name
+PASS  students can't send messages
+PASS  messages can't be edited afterwards
+PASS  a student can reply to a meeting
+PASS  a student can't reply for someone else
+PASS  staff can see the replies
+PASS  settings values are validated
+PASS  Autopilot settings are validated
+PASS  admin can save Autopilot settings
+PASS  trainers can't change settings
+PASS  students can read fees
+PASS  anyone can read the public website info
+PASS  website info refuses unsafe links
+PASS  visitors can't change the website info
+PASS  admin can open a session
+PASS  trainers can't open a session
+PASS  only admins see Autopilot status
+PASS  nobody can fake Autopilot status from a browser
+PASS  staff can add to the activity log in their own name
+PASS  the activity log can't be forged
+PASS  the activity log can't be edited or deleted
+PASS  trainers can't read the activity log
+PASS  an admin can't demote themself
+PASS  admin can add a trainer
+PASS  a trainer can edit their own name
+PASS  a trainer can't make themself admin
+PASS  unverified email can't act as staff
+PASS  anyone can verify a certificate by number
+PASS  nobody can list certificates publicly
+PASS  visitors can read notices
+PASS  trainers can't post when publishing is off
+PASS  unknown collections are closed
+PASS  an applicant can edit their admission form
+PASS  an applicant pays the admission fee (payment + status together)
+PASS  a student can ask for their data to be deleted
+PASS  a student can download their own attendance
+PASS  a student can list their own payments
+PASS  once live, a payment can't be deleted, even by an admin
+PASS  admin can cancel a receipt (void with reason)
+PASS  staff change history can be written in your own name
+PASS  history can't be written in someone else's name
+PASS  history can't be back-dated
+PASS  history can't be edited or deleted
+PASS  a student's history can't be deleted while the student exists
+PASS  students can't read change history
+PASS  trainers can't read change history
+PASS  students can't write change history
+PASS  nobody can write an audit seal from the browser
+PASS  admin can read audit seals
+PASS  trainers can't read audit seals
+PASS  a student can turn on phone notifications
+PASS  a device can't be registered for someone else
+PASS  someone else can't take over a registered device
+PASS  someone else can't read a device token
+PASS  a device sign-up records which web address it came from
+PASS  the web address must be short text
+PASS  extra fields in a device token are refused
+PASS  admin can see registered devices
+PASS  Autopilot settings accept the new switches
+PASS  absence days must be sensible
+PASS  an open session can't be deleted
+PASS  trainers can't clear past sessions
+PASS  admin can clear a closed session
+PASS  monthly subscription switch saves
+PASS  monthly subscription switch must be yes/no
+PASS  AI settings save
+PASS  AI language must be a known one
+PASS  an application with a package, a custom batch and no Resi No. is accepted
+PASS  driving licence is accepted as age proof
+PASS  a driving licence can be uploaded
+PASS  a package name can't be huge
+PASS  re-admission can choose a package
+PASS  admin can raise a due (ID card re-issue)
+PASS  a due can't be raised in someone else's name
+PASS  trainers can't raise dues
+PASS  a due needs a known fee head
+PASS  a student can see their own dues
+PASS  a student can't see someone else's dues
+PASS  a student can't waive their own due
+PASS  a student pays a due with the new fee heads
+PASS  a student can't pretend the office recorded a payment
+PASS  admin records a cash payment at the office
+PASS  an office payment must be for a real student
+PASS  trainers can't record payments
+PASS  admin marks a due paid
+PASS  a due's amount can't be changed afterwards
+PASS  admin adds staff with designation, joining date and photo
+PASS  staff fields outside the list are refused
+PASS  admin saves a staff private profile
+PASS  trainers can't read another staff member's private profile
+PASS  staff can read their own private profile
+PASS  salary must be a whole number
+PASS  admin uploads a staff CV
+PASS  a CV must be a PDF or photo
+PASS  trainers can't read someone else's CV
+PASS  admin issues a joining letter
+PASS  issued letters can't be edited or deleted
+PASS  trainers can't issue letters
+PASS  a letter must be a known kind
+PASS  the go-live date can't be removed
+PASS  the go-live date can't be changed
+PASS  other portal settings still save after going live
+PASS  before going live, test payments can be deleted
+PASS  trainers can't delete test payments
+PASS  admin can go live
+PASS  after going live, test payments can't be deleted
+PASS  admin saves batches with limits and trainers
+PASS  trainers can't change batches
+PASS  students can read the batch list
+PASS  an active student can ask to change batch
+PASS  a student can't move themself to another batch
+PASS  an applicant can't use the batch request
+PASS  a trainer checks in with the QR at the pool
+PASS  a trainer can see their own check-in
+PASS  a trainer can list their own attendance
+PASS  a trainer can't list everyone's attendance
+PASS  a trainer can't check in 50 m away
+PASS  a trainer can't check in for someone else
+PASS  a trainer can't check in with a wrong code
+PASS  students can't use staff check-in
+PASS  admin marks a trainer present by hand
+PASS  …but not for a future day
+PASS  trainers can't mark themselves by hand
+PASS  admin can read all trainer attendance
+PASS  the portal can see that the current rules are published
+PASS  an old rules version check is refused
+
+RULES: 182 passed, 0 failed
+
+--- first run ---
+• 1 membership(s) expired: EXPIRED ONE
+• Session 2026 ended on 20/02/2027 — closed it (admissions and QR check-in are off). Open the next session in Settings.
+• Sent 3 subscription reminder(s) for Mar 2027.
+• Sent 1 renewal reminder(s).
+• Reminded everyone about “Annual meet planning” (07/03/2027).
+• Sent birthday wishes to BDAY FIVE.
+• Removed 1 past holiday(s) from the website.
+• Deleted 1 age-proof document(s) of approved students (privacy).
+• Cleared 1 old notification(s).
+• Data health: 4 item(s) need a look (see Overview → Data health).
+• Sealed the activity log for 05/03/2027 (0 entries).
+Finished.
+
+--- advanced run ---
+• Repaired 7 thing(s): synced the trainers' list for AWAY TWO; synced the trainers' list for DUP FOUR; set “valid till” for NOVAL THREE to the session end; synced the trainers' list for NOVAL THREE; synced the trainers' list for OK ONE; removed a trainers' list entry for a deleted student.
+• Data health: 4 item(s) need a look (see Overview → Data health).
+• Sealed the activity log for 28/02/2027 (2 entries).
+• Checked on 1 student(s) absent for 10+ days: AWAY TWO.
+• Reminded 1 applicant(s) to finish their admission.
+• Sent the weekly report to admins.
+• Sent the February 2027 accounts summary to admins.
+• ✨ AI insights written (from totals only).
+• Sent 4 phone notification(s) for 6 message(s).
+Finished.
+
+PASS  Autopilot runs without problems
+PASS  expired membership becomes inactive
+PASS  …and the roster too
+PASS  valid memberships stay active
+PASS  session closed after end date + 7 grace days
+PASS  admissions and check-in switched off
+PASS  website shows the session has ended
+PASS  unpaid student gets a subscription reminder
+PASS  student who paid gets no reminder
+PASS  expired student gets no fee reminder
+PASS  renewal reminder 7 days before
+PASS  meeting reminder the day before
+PASS  birthday wish on the day
+PASS  past holidays removed, future kept
+PASS  age proof deleted 30+ days after admission
+PASS  applicant's age proof kept
+PASS  old notifications cleared (with replies)
+PASS  status written for the admin
+PASS  daily summary counts
+PASS  run recorded in the activity log
+PASS  a second scheduled run the same day does nothing
+PASS  running again sends nothing twice
+PASS  switched off = does nothing
+PASS  advanced Autopilot runs without problems
+PASS  finds a gap in bill numbers
+PASS  finds a duplicate Student ID
+PASS  finds a payment that doesn't add up
+PASS  flags payments waiting over 3 days
+PASS  flags an application stuck for 60+ days
+PASS  detects a sealed log that was altered
+PASS  repairs a missing 'valid till' from the session
+PASS  re-syncs the trainers' list
+PASS  removes trainers' list entries with no student
+PASS  deletes age proofs that belong to no one
+PASS  seals yesterday's activity log
+PASS  checks on a student absent for 10+ days
+PASS  doesn't bother students who came
+PASS  reminds an applicant to finish admission
+PASS  weekly report for admins on Monday
+PASS  monthly accounts on the 1st
+PASS  daily summary also goes to the admins' bell
+PASS  phone notification goes to the right devices
+PASS  admin reports reach the admin's phone
+PASS  phones signed up on the old web address are dropped
+PASS  notification layout: icon + title, then type · who, then the lines
+PASS  student notification says it is for them
+PASS  15-minute run sends new messages to everyone
+PASS  15-minute run doesn't resend old ones
+PASS  ✨ AI insights saved for the Overview
+PASS  AI request uses the key header and the flash model
+PASS  PRIVACY: no names, emails or IDs are sent to the AI
+PASS  AI insights go into the admins' daily summary
+PASS  no subscription reminders while monthly subscription is off
+PASS  trends are recorded
+PASS  Gemini busy once: Autopilot waits and tries again
+PASS  Gemini busy all day: not a problem, last insights kept, retried and tried the lighter model
+PASS  settings know the AI key is connected
+
+AUTOPILOT: 57 passed, 0 failed
+
+----- log -----
+evaluation error at L286:26 for 'delete' @ L286, false for 'delete' @ L567, false for 'delete' @ L286, false for 'delete' @ L567
+[2026-12-08T14:56:46.906Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x509b3599 error. Code: 7 Message: 7 PERMISSION_DENIED: 
+evaluation error at L281:24 for 'delete' @ L281, false for 'delete' @ L567, false for 'delete' @ L281, false for 'delete' @ L567
+[2026-12-08T14:56:46.939Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x509b359b error. Code: 7 Message: 7 PERMISSION_DENIED: 
+evaluation error at L281:24 for 'delete' @ L281, false for 'delete' @ L567, false for 'delete' @ L281, false for 'delete' @ L567
+[2026-12-08T14:56:46.974Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x509b359d error. Code: 7 Message: 7 PERMISSION_DENIED: 
+evaluation error at L443:23 for 'create' @ L443, false for 'create' @ L567, evaluation error at L443:23 for 'update' @ L443, false for 'update' @ L567, false for 'update' @ L443, false for 'update' @ L567
+[2026-12-08T14:56:47.026Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x509b35a0 error. Code: 7 Message: 7 PERMISSION_DENIED: 
+Unable to evaluate the expression as the maximum of 1000 expressions to evaluate has been reached. for 'update' @ L182, Unable to evaluate the expression as the maximum of 1000 expressions to evaluate has been reached. for 'update' @ L567, false for 'update' @ L182, false for 'update' @ L567
+[2026-12-08T14:56:47.047Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x509b35a1 error. Code: 7 Message: 7 PERMISSION_DENIED: 
+Unable to evaluate the expression as the maximum of 1000 expressions to evaluate has been reached. for 'update' @ L182, Unable to evaluate the expression as the maximum of 1000 expressions to evaluate has been reached. for 'update' @ L567, false for 'update' @ L182, false for 'update' @ L567
+[2026-12-08T14:56:47.163Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x509b35a7 error. Code: 7 Message: 7 PERMISSION_DENIED: 
+evaluation error at L357:9 for 'create' @ L357, false for 'create' @ L567, evaluation error at L380:32 for 'update' @ L380, false for 'update' @ L567, false for 'create' @ L357, false for 'create' @ L567
+[2026-12-08T14:56:47.187Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x509b35a8 error. Code: 7 Message: 7 PERMISSION_DENIED: 
+evaluation error at L357:9 for 'create' @ L357, false for 'create' @ L567, evaluation error at L380:32 for 'update' @ L380, false for 'update' @ L567, false for 'create' @ L357, false for 'create' @ L567
+[2026-12-08T14:56:47.204Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x509b35a9 error. Code: 7 Message: 7 PERMISSION_DENIED: 
+evaluation error at L357:9 for 'create' @ L357, false for 'create' @ L567, evaluation error at L380:32 for 'update' @ L380, false for 'update' @ L567, false for 'create' @ L357, false for 'create' @ L567
+[2026-12-08T14:56:47.223Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x509b35aa error. Code: 7 Message: 7 PERMISSION_DENIED: 
+evaluation error at L357:9 for 'create' @ L357, false for 'create' @ L567, evaluation error at L380:32 for 'update' @ L380, false for 'update' @ L567, false for 'create' @ L357, false for 'create' @ L567
+[2026-12-08T14:56:47.260Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x509b35ac error. Code: 7 Message: 7 PERMISSION_DENIED: 
+evaluation error at L357:9 for 'create' @ L357, false for 'create' @ L567, evaluation error at L380:32 for 'update' @ L380, false for 'update' @ L567, false for 'create' @ L357, false for 'create' @ L567
+[2026-12-08T14:56:47.277Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x509b35ad error. Code: 7 Message: 7 PERMISSION_DENIED: 
+evaluation error at L357:9 for 'create' @ L357, false for 'create' @ L567, evaluation error at L380:32 for 'update' @ L380, false for 'update' @ L567, false for 'create' @ L357, false for 'create' @ L567
+PASS  new student can submit a complete admission form
+PASS  under-5 application is refused
+PASS  application without age-proof type is refused
+PASS  application with bad pin code is refused
+PASS  nobody can apply while admissions are closed
+PASS  a student can't make themself active
+PASS  a student can't read another student
+PASS  a student can read their own record
+PASS  an active student can't change their program
+PASS  an active student can update their phone
+PASS  trainers can't read student contact details
+PASS  trainers can read the roster
+PASS  a student can't list all students
+PASS  admin can list students
+PASS  a former student can ask for re-admission
+PASS  …and cancel the request
+PASS  a former student can't re-activate themself
+PASS  re-admission can't change the Student ID
+PASS  an applicant can upload their age proof
+PASS  an age proof must be an image or PDF
+PASS  nobody else can read an age proof
+PASS  trainers can't read age proofs
+PASS  admin can read age proofs
+PASS  an active student can't replace their age proof
+PASS  a student can submit a UPI payment
+PASS  the same UTR can't be submitted twice
+PASS  payment id must match the UTR
+PASS  UTR must be 12 digits
+PASS  unknown fee head is refused
+PASS  a student can't mark a payment as verified
+PASS  a student can't verify their own payment later
+PASS  someone else can't read the payment
+PASS  admin can verify a payment
+PASS  check-in 50 m away is refused
+PASS  check-in with a wrong QR code is refused
+PASS  check-in for another day is refused
+PASS  check-in is refused while QR check-in is switched off
+PASS  check-in is refused on a pool holiday
+PASS  an inactive student can't check in
+PASS  an active student within 20 m checks in
+PASS  a second check-in the same day is refused
+PASS  a trainer can mark a student present by hand
+PASS  a trainer can't mark attendance in someone else's name
+PASS  students can't read the QR code
+PASS  trainers can't replace the QR code
+PASS  admin can replace the QR code
+PASS  a student reads messages for all students
+PASS  a student reads messages for their batch
+PASS  a student can't read another batch's messages
+PASS  a student reads their own reminders
+PASS  a student can't read someone else's reminders
+PASS  a student can't read staff messages
+PASS  a stranger can't read student messages
+PASS  admin can call a parents' meeting
+PASS  a meeting link must be https
+PASS  a trainer can't call a trainers' meeting
+PASS  nobody can send in someone else's name
+PASS  students can't send messages
+PASS  messages can't be edited afterwards
+PASS  a student can reply to a meeting
+PASS  a student can't reply for someone else
+PASS  staff can see the replies
+PASS  settings values are validated
+PASS  Autopilot settings are validated
+PASS  admin can save Autopilot settings
+PASS  trainers can't change settings
+PASS  students can read fees
+PASS  anyone can read the public website info
+PASS  website info refuses unsafe links
+PASS  visitors can't change the website info
+PASS  admin can open a session
+PASS  trainers can't open a session
+PASS  only admins see Autopilot status
+PASS  nobody can fake Autopilot status from a browser
+PASS  staff can add to the activity log in their own name
+PASS  the activity log can't be forged
+PASS  the activity log can't be edited or deleted
+PASS  trainers can't read the activity log
+PASS  an admin can't demote themself
+PASS  admin can add a trainer
+PASS  a trainer can edit their own name
+PASS  a trainer can't make themself admin
+PASS  unverified email can't act as staff
+PASS  anyone can verify a certificate by number
+PASS  nobody can list certificates publicly
+PASS  visitors can read notices
+PASS  trainers can't post when publishing is off
+PASS  unknown collections are closed
+PASS  an applicant can edit their admission form
+PASS  an applicant pays the admission fee (payment + status together)
+PASS  a student can ask for their data to be deleted
+PASS  a student can download their own attendance
+PASS  a student can list their own payments
+PASS  once live, a payment can't be deleted, even by an admin
+PASS  admin can cancel a receipt (void with reason)
+PASS  staff change history can be written in your own name
+PASS  history can't be written in someone else's name
+PASS  history can't be back-dated
+PASS  history can't be edited or deleted
+PASS  a student's history can't be deleted while the student exists
+PASS  students can't read change history
+PASS  trainers can't read change history
+PASS  students can't write change history
+PASS  nobody can write an audit seal from the browser
+PASS  admin can read audit seals
+PASS  trainers can't read audit seals
+PASS  a student can turn on phone notifications
+PASS  a device can't be registered for someone else
+PASS  someone else can't take over a registered device
+PASS  someone else can't read a device token
+PASS  a device sign-up records which web address it came from
+PASS  the web address must be short text
+PASS  extra fields in a device token are refused
+PASS  admin can see registered devices
+PASS  Autopilot settings accept the new switches
+PASS  absence days must be sensible
+PASS  an open session can't be deleted
+PASS  trainers can't clear past sessions
+PASS  admin can clear a closed session
+PASS  monthly subscription switch saves
+PASS  monthly subscription switch must be yes/no
+PASS  AI settings save
+PASS  AI language must be a known one
+PASS  an application with a package, a custom batch and no Resi No. is accepted
+PASS  driving licence is accepted as age proof
+PASS  a driving licence can be uploaded
+PASS  a package name can't be huge
+PASS  re-admission can choose a package
+PASS  admin can raise a due (ID card re-issue)
+PASS  a due can't be raised in someone else's name
+PASS  trainers can't raise dues
+PASS  a due needs a known fee head
+PASS  a student can see their own dues
+PASS  a student can't see someone else's dues
+PASS  a student can't waive their own due
+PASS  a student pays a due with the new fee heads
+PASS  a student can't pretend the office recorded a payment
+PASS  admin records a cash payment at the office
+PASS  an office payment must be for a real student
+PASS  trainers can't record payments
+PASS  admin marks a due paid
+PASS  a due's amount can't be changed afterwards
+PASS  admin adds staff with designation, joining date and photo
+PASS  staff fields outside the list are refused
+PASS  admin saves a staff private profile
+PASS  trainers can't read another staff member's private profile
+PASS  staff can read their own private profile
+PASS  salary must be a whole number
+PASS  admin uploads a staff CV
+PASS  a CV must be a PDF or photo
+PASS  trainers can't read someone else's CV
+PASS  admin issues a joining letter
+PASS  issued letters can't be edited or deleted
+PASS  trainers can't issue letters
+PASS  a letter must be a known kind
+PASS  the go-live date can't be removed
+PASS  the go-live date can't be changed
+PASS  other portal settings still save after going live
+PASS  before going live, test payments can be deleted
+PASS  trainers can't delete test payments
+PASS  admin can go live
+PASS  after going live, test payments can't be deleted
+PASS  admin saves batches with limits and trainers
+PASS  trainers can't change batches
+PASS  students can read the batch list
+PASS  an active student can ask to change batch
+PASS  a student can't move themself to another batch
+PASS  an applicant can't use the batch request
+PASS  a trainer checks in with the QR at the pool
+PASS  a trainer can see their own check-in
+PASS  a trainer can list their own attendance
+PASS  a trainer can't list everyone's attendance
+PASS  a trainer can't check in 50 m away
+PASS  a trainer can't check in for someone else
+PASS  a trainer can't check in with a wrong code
+PASS  students can't use staff check-in
+PASS  admin marks a trainer present by hand
+PASS  …but not for a future day
+PASS  trainers can't mark themselves by hand
+PASS  admin can read all trainer attendance
+PASS  the portal can see that the current rules are published
+PASS  an old rules version check is refused
+
+RULES: 182 passed, 0 failed
+
+
+--- first run ---
+• 1 membership(s) expired: EXPIRED ONE
+• Session 2026 ended on 20/02/2027 — closed it (admissions and QR check-in are off). Open the next session in Settings.
+• Sent 3 subscription reminder(s) for Mar 2027.
+• Sent 1 renewal reminder(s).
+• Reminded everyone about “Annual meet planning” (07/03/2027).
+• Sent birthday wishes to BDAY FIVE.
+• Removed 1 past holiday(s) from the website.
+• Deleted 1 age-proof document(s) of approved students (privacy).
+• Cleared 1 old notification(s).
+• Data health: 4 item(s) need a look (see Overview → Data health).
+• Sealed the activity log for 05/03/2027 (0 entries).
+Finished.
+
+--- advanced run ---
+• Repaired 7 thing(s): synced the trainers' list for AWAY TWO; synced the trainers' list for DUP FOUR; set “valid till” for NOVAL THREE to the session end; synced the trainers' list for NOVAL THREE; synced the trainers' list for OK ONE; removed a trainers' list entry for a deleted student.
+• Data health: 4 item(s) need a look (see Overview → Data health).
+• Sealed the activity log for 28/02/2027 (2 entries).
+• Checked on 1 student(s) absent for 10+ days: AWAY TWO.
+• Reminded 1 applicant(s) to finish their admission.
+• Sent the weekly report to admins.
+• Sent the February 2027 accounts summary to admins.
+• ✨ AI insights written (from totals only).
+• Sent 4 phone notification(s) for 6 message(s).
+Finished.
+
+PASS  Autopilot runs without problems
+PASS  expired membership becomes inactive
+PASS  …and the roster too
+PASS  valid memberships stay active
+PASS  session closed after end date + 7 grace days
+PASS  admissions and check-in switched off
+PASS  website shows the session has ended
+PASS  unpaid student gets a subscription reminder
+PASS  student who paid gets no reminder
+PASS  expired student gets no fee reminder
+PASS  renewal reminder 7 days before
+PASS  meeting reminder the day before
+PASS  birthday wish on the day
+PASS  past holidays removed, future kept
+PASS  age proof deleted 30+ days after admission
+PASS  applicant's age proof kept
+PASS  old notifications cleared (with replies)
+PASS  status written for the admin
+PASS  daily summary counts
+PASS  run recorded in the activity log
+PASS  a second scheduled run the same day does nothing
+PASS  running again sends nothing twice
+PASS  switched off = does nothing
+PASS  advanced Autopilot runs without problems
+PASS  finds a gap in bill numbers
+PASS  finds a duplicate Student ID
+PASS  finds a payment that doesn't add up
+PASS  flags payments waiting over 3 days
+PASS  flags an application stuck for 60+ days
+PASS  detects a sealed log that was altered
+PASS  repairs a missing 'valid till' from the session
+PASS  re-syncs the trainers' list
+PASS  removes trainers' list entries with no student
+PASS  deletes age proofs that belong to no one
+PASS  seals yesterday's activity log
+PASS  checks on a student absent for 10+ days
+PASS  doesn't bother students who came
+PASS  reminds an applicant to finish admission
+PASS  weekly report for admins on Monday
+PASS  monthly accounts on the 1st
+PASS  daily summary also goes to the admins' bell
+PASS  phone notification goes to the right devices
+PASS  admin reports reach the admin's phone
+PASS  phones signed up on the old web address are dropped
+PASS  notification layout: icon + title, then type · who, then the lines
+PASS  student notification says it is for them
+PASS  15-minute run sends new messages to everyone
+PASS  15-minute run doesn't resend old ones
+PASS  ✨ AI insights saved for the Overview
+PASS  AI request uses the key header and the flash model
+PASS  PRIVACY: no names, emails or IDs are sent to the AI
+PASS  AI insights go into the admins' daily summary
+PASS  no subscription reminders while monthly subscription is off
+PASS  trends are recorded
+PASS  Gemini busy once: Autopilot waits and tries again
+PASS  Gemini busy all day: not a problem, last insights kept, retried and tried the lighter model
+PASS  settings know the AI key is connected
+
+AUTOPILOT: 57 passed, 0 failed
+
+[32m[1m✔ [22m[39m Script exited successfully (code 0)
+[36m[1mi  emulators:[22m[39m Shutting down emulators.
+[36m[1mi  firestore:[22m[39m Stopping Firestore Emulator
+[36m[1mi  hub:[22m[39m Stopping emulator hub
+[36m[1mi  logging:[22m[39m Stopping Logging Emulator
