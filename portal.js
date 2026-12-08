@@ -9,7 +9,7 @@ const FBC = CFG.firebase || {};
 const root = document.getElementById("app");
 const KIND = root ? root.dataset.portal : "";
 
-const APP_VERSION = "3.4.4";
+const APP_VERSION = "3.4.5";
 const RULES_VERSION = "v3-4";   // must match match /rulescheck/{v} in firestore.rules
 // addresses the site used before dreamerswimmingfoundation.org (printed QR posters still point there)
 const OLD_ORIGINS = ["https://raja2025-tech.github.io", "https://dreamerswimmingfoundation.github.io"];
@@ -1779,6 +1779,7 @@ function attentionPanel(st, pay) {
     ${subOn ? "" : `<p class="form-note">Monthly subscription is off (Settings → Payments), so unpaid months aren't tracked.</p>`}
     ${!subOn ? "" : box("attDue", `Subscription not received for ${label}`, due, (s) => row(s, "", `Hello ${s.name}, this is a gentle reminder from Dreamer Swimming Foundation that the subscription${fee ? ` of Rs. ${fee}` : ""} for ${label} is due. You can pay by UPI from the Student portal. Thank you!`), "Everyone has paid this month. 🎉")}
     ${box("attEnd", "Membership ending in the next 30 days", ending, (s) => row(s, "valid till " + fmtDate(s.validTill), `Hello ${s.name}, your Dreamer Swimming Foundation membership is valid till ${fmtDate(s.validTill)}. Please contact us to renew. Thank you!`), "No memberships ending soon.")}
+    ${(() => { const rq = act.filter((s) => s.batchReq); return rq.length ? `<p class="callout warn attn-link"><b>${plural(rq.length, "batch change request")}</b> waiting · <a href="#batches" data-go="batches">Open Batches</a></p>` : ""; })()}
     ${bday.length ? box("attBday", "Birthdays today", bday, (s) => row(s, "turns " + ageOn(s.dob), `Happy birthday, ${s.name}! 🎂 Wishing you a wonderful year in and out of the water. — Dreamer Swimming Foundation`), "") : ""}
   </section>`;
 }
@@ -1833,7 +1834,7 @@ async function tOverview(p) {
   $$("[data-open]", p).forEach((b) => (b.onclick = () => openStudent(b.dataset.open)));
   $("#ovKiosk").onclick = openKiosk;
   wirePushButtons();
-  if (A.role === "admin") { p.insertAdjacentHTML("beforeend", attentionPanel(st, pay)); $$(".attn [data-open]", p).forEach((b) => (b.onclick = () => openStudent(b.dataset.open))); }
+  if (A.role === "admin") { p.insertAdjacentHTML("beforeend", attentionPanel(st, pay)); $$(".attn [data-open]", p).forEach((b) => (b.onclick = () => openStudent(b.dataset.open))); $$(".attn-link [data-go]", p).forEach((b) => (b.onclick = (e) => { e.preventDefault(); showTab(b.dataset.go); })); }
   wireErase(p, del, () => tOverview(p));
 }
 
@@ -2208,7 +2209,7 @@ async function tStudents(p) {
       .sort((a, b) => String(a.name).localeCompare(b.name));
     $("#sCount").textContent = `${plural(list.length, "student")}${f ? " · " + ($("#sF").selectedOptions[0] || {}).textContent : ""} · ${st.filter((x) => x.status === "active").length} active in total`;
     $("#sList").innerHTML = list.length ? list.map((s, i) => `<button type="button" class="student-row" data-open="${s.id}"><span class="sl">${i + 1}</span>${safePhoto(s.photo) ? `<img src="${safePhoto(s.photo)}" alt="" class="avatar">` : `<span class="avatar"></span>`}
-      <span><b>${esc(s.name)}</b><small>${esc(s.studentId || "—")} · ${esc(s.program)} · ${esc(s.batch || "—")}</small></span><span>${badge(s.status)}${s.deleteRequested ? ` <span class="badge bad">Deletion requested</span>` : ""}</span></button>`).join("")
+      <span class="sr-info"><b>${esc(s.name)}</b><small>${esc([s.studentId || "—", s.program, s.package, s.batch || "no batch"].filter(Boolean).join(" · "))}</small></span><span class="sr-badges">${badge(s.status)}${s.batchReq ? ` <span class="badge info">Batch change asked</span>` : ""}${s.deleteRequested ? ` <span class="badge bad">Deletion requested</span>` : ""}</span></button>`).join("")
       : `<p class="empty">No students match.</p>`;
     $$("[data-open]", p).forEach((b) => (b.onclick = () => openStudent(b.dataset.open)));
     const rb = $("#renewAll"), ren = list.filter((x) => x.status === "inactive" && x.studentId);
@@ -2588,9 +2589,9 @@ function attCalendarHtml(month, days, holidays) {
   for (let i = 0; i < lead; i++) cells += `<span class="scal-d empty"></span>`;
   for (let d = 1; d <= n; d++) {
     const day = `${month}-${pad(d, 2)}`, dow = new Date(day + "T12:00:00Z").getUTCDay(), rec = days.get(day), hol = holidays.get(day);
-    const closed = dow === 1 || !!hol, future = day > today;
+    const closed = dow === 1 || !!hol, future = day > today || (day === today && !rec);   // today isn't "absent" until it's over
     if (rec) worked++;
-    if (!closed && !future) open++;
+    if (!closed && (!future || rec)) open++;
     const cls = rec ? "present" : closed ? "closed" : future ? "future" : "absent";
     const tip = rec ? `Present ${fmtTime(rec.at)}${rec.method === "manual" ? " (marked by office)" : ""}` : hol ? hol : dow === 1 ? "Closed (Monday)" : future ? "" : "Absent";
     cells += `<span class="scal-d ${cls}${day === today ? " today" : ""}" title="${esc(tip)}"><b>${d}</b>${rec ? `<i>${esc(fmtTime(rec.at).replace(/\s?[ap]m$/i, ""))}</i>` : hol ? `<i>Hol</i>` : ""}</span>`;

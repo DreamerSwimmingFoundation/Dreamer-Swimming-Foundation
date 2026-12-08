@@ -1479,3 +1479,9 @@ a.seo-card:hover{ border-color:var(--coral, #FF6B4D); }
 .callout{ overflow-wrap:anywhere; }
 @media (min-width:821px){ .tabs:has(> button:nth-child(2):last-child){ grid-template-columns:repeat(2, minmax(0, 180px)); } }
 @media (max-width:820px){ .tabs:has(> button:nth-child(2):last-child) button{ flex:1; } }
+/* student list rows: number · photo · name and details · status */
+.student-row{ grid-template-columns:auto auto minmax(0,1fr) auto; }
+.student-row .sr-info{ display:flex; flex-direction:column; min-width:0; }
+.student-row .sr-info small{ overflow-wrap:anywhere; }
+.student-row .sr-badges{ display:flex; flex-wrap:wrap; gap:6px; justify-content:flex-end; }
+@media (max-width:700px){ .student-row{ grid-template-columns:auto auto minmax(0,1fr); } .student-row > span.sr-badges{ grid-column:3; justify-content:flex-start; } }
