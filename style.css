@@ -1485,3 +1485,5 @@ a.seo-card:hover{ border-color:var(--coral, #FF6B4D); }
 .student-row .sr-info small{ overflow-wrap:anywhere; }
 .student-row .sr-badges{ display:flex; flex-wrap:wrap; gap:6px; justify-content:flex-end; }
 @media (max-width:700px){ .student-row{ grid-template-columns:auto auto minmax(0,1fr); } .student-row > span.sr-badges{ grid-column:3; justify-content:flex-start; } }
+/* staff and trainers don't need the visitor's Call / WhatsApp / Apply bar inside the Staff portal */
+body:has(#app[data-portal="admin"]) .action-bar{ display:none; }
