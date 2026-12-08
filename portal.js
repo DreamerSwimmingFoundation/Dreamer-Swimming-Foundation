@@ -9,7 +9,8 @@ const FBC = CFG.firebase || {};
 const root = document.getElementById("app");
 const KIND = root ? root.dataset.portal : "";
 
-const APP_VERSION = "3.4.0";
+const APP_VERSION = "3.4.1";
+const RULES_VERSION = "v3-4";   // must match match /rulescheck/{v} in firestore.rules
 // addresses the site used before dreamerswimmingfoundation.org (printed QR posters still point there)
 const OLD_ORIGINS = ["https://raja2025-tech.github.io", "https://dreamerswimmingfoundation.github.io"];
 const CHANGELOG = [
@@ -1645,6 +1646,8 @@ async function staffPortal() {
   A.fees = await getFees(); S.fees = A.fees; await loadBatches(A.fees);
   startIdleGuard(+A.portal.staffIdleMin || 0);
   try { if (!sessionStorage.getItem("dsf_logged_" + user.uid)) { sessionStorage.setItem("dsf_logged_" + user.uid, "1"); logAct("Signed in", A.role); } } catch (e) { /* ignore */ }
+  // published Firestore rules older than this app? (then new features are refused with "permission denied")
+  A.rulesOld = await F.getDoc(F.doc(db, "rulescheck", RULES_VERSION)).then(() => false).catch((e) => String(e.code || "").includes("permission-denied"));
   const tabs = A.role === "admin" ? TABS_ADMIN : trainerTabs();
   const want = location.hash.slice(1);
   A.tab = tabs.some((t) => t[0] === want) ? want : tabs[0][0];
@@ -1661,8 +1664,10 @@ async function showTab(t) {
   A.tab = t; history.replaceState(null, "", "#" + t);
   $$("[data-tab]").forEach((b) => b.setAttribute("aria-selected", b.dataset.tab === t));
   const p = $("#panel"); p.innerHTML = `<p class="form-note">Loading…</p>`;
+  const warn = () => { if (A.rulesOld && A.role === "admin" && !$(".rules-warn", p)) p.insertAdjacentHTML("afterbegin", `<p class="callout bad rules-warn"><b>The Firestore security rules are out of date.</b> New features (adding staff with profile and CV, batches, dues, trainer check-in) are refused until the latest rules are published: Firebase console → Firestore Database → Rules → paste <a href="https://github.com/DreamerSwimmingFoundation/Dreamer-Swimming-Foundation/blob/main/firestore.rules" target="_blank" rel="noopener">firestore.rules</a> → Publish. Then reload this page.</p>`); };
   try { await ({ overview: tOverview, applications: tApplications, payments: tPayments, students: tStudents, batches: tBatches, home: tHome, attendance: tAttendance, certificates: tCertificates, trainers: tTrainers, magazine: tMagazine, notices: tNotices, messages: tMessages, settings: tSettings })[t](p); }
   catch (e) { console.error(e); p.innerHTML = `<p class="callout bad">${esc(errText(e))}</p>`; }
+  if (A.tab === t) warn();
 }
 const all = async (col) => (await F.getDocs(F.collection(db, col))).docs.map((d) => Object.assign({ id: d.id }, d.data()));
 async function students(force) { if (force || !A.students) A.students = await all("students"); return A.students; }
@@ -2553,7 +2558,7 @@ async function tTrainers(p) {
       });
       logAct("Added staff", email, `${$("#t_role").value}${pr.pub.designation ? " · " + pr.pub.designation : ""}${addFiles.cv ? " · CV uploaded" : ""}`);
       toast(name + " added. Open Profile to make the joining letter."); tTrainers(p);
-    } catch (e) { formError(f, errText(e)); }
+    } catch (e) { formError(f, String(e.code || "").includes("permission-denied") && A.rulesOld ? "Not saved: the Firestore rules in Firebase are older than this app. Publish the latest firestore.rules (see the red note at the top), reload and try again." : errText(e)); }
   });
   $$("[data-id]", p).forEach((row) => {
     const id = row.dataset.id, t = list.find((x) => x.id === id);

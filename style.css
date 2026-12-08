@@ -1404,3 +1404,9 @@ a.seo-card:hover{ border-color:var(--coral, #FF6B4D); }
 .batch-top > input, .batch-top .inline-num input{ border:1px solid rgba(6,34,43,0.18); border-radius:10px; padding:8px 10px; font:inherit; background:#f4fafa; color:#0c2a33; }
 .batch-top .inline-num{ color:#5b6b73; font-size:0.8rem; display:flex; align-items:center; gap:6px; }
 @media (min-width:981px){ .footer-top{ grid-template-columns:minmax(300px,1.7fr) 1fr 1fr 1fr 1.3fr; gap:32px; } .footer .brand-name{ font-size:0.92rem; } .footer .brand-mark{ width:48px; } }
+/* rows whose first part is a column: keep the number, badges and photo at their own size */
+.mini-row > span:first-child > .sl, .mini-row > span:first-child > .badge, .mini-row > span:first-child > .avatar{ align-self:flex-start; }
+.staff-row > span:first-child{ display:block !important; }
+.staff-row > span:first-child > *{ vertical-align:middle; }
+.staff-row > span:first-child > small{ display:block; margin-top:4px; }
+.rules-warn{ margin-bottom:16px; }

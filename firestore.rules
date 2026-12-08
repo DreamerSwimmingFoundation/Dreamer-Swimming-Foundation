@@ -432,6 +432,11 @@ service cloud.firestore {
       allow delete: if canPublish();
     }
 
+    // ---------- lets the Staff portal check that these rules (this version) are published ----------
+    match /rulescheck/{v} {
+      allow get: if signedIn() && v == 'v3-4';
+    }
+
     // ---------- settings & counters ----------
     match /settings/{id} {
       allow read: if signedIn();

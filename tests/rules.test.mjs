@@ -305,6 +305,9 @@ await t("…but not for a future day", () => { const tm = istDay(new Date(Date.n
 await t("trainers can't mark themselves by hand", () => assertFails(setDoc(doc(TRN(), "staff_attendance/coach@gmail.com_" + YEST + "x"), { mail: "coach@gmail.com", name: "Coach", day: YEST, at: serverTimestamp(), method: "manual", markedBy: "coach@gmail.com" })));
 await t("admin can read all trainer attendance", () => assertSucceeds(getDocs(collection(ADM(), "staff_attendance"))));
 
+await t("the portal can see that the current rules are published", () => assertSucceeds(getDoc(doc(ADM(), "rulescheck/v3-4"))));
+await t("an old rules version check is refused", () => assertFails(getDoc(doc(ADM(), "rulescheck/v3-3"))));
+
 await env.cleanup();
 const fails = results.filter((r) => r[0] === "FAIL");
 const out = results.map((r) => r.join("  ")).join("\n") + `\n\nRULES: ${results.length - fails.length} passed, ${fails.length} failed\n`;
