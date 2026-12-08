@@ -9,10 +9,11 @@ const FBC = CFG.firebase || {};
 const root = document.getElementById("app");
 const KIND = root ? root.dataset.portal : "";
 
-const APP_VERSION = "3.2.1";
+const APP_VERSION = "3.3.0";
 // addresses the site used before dreamerswimmingfoundation.org (printed QR posters still point there)
 const OLD_ORIGINS = ["https://raja2025-tech.github.io", "https://dreamerswimmingfoundation.github.io"];
 const CHANGELOG = [
+  ["3.3.0", "3-day / 5-day batch packages with their own fees and custom batch times, driving licence as age proof, office charges (certificate, ID card re-issue, experience certificate and more) with dues for students, staff profiles with CV, joining letter, experience and relieving letters and staff ID card."],
   ["3.2.1", "AI insights wait and retry when Google Gemini is busy, then try a lighter model; a busy Gemini no longer marks Autopilot as failed."],
   ["3.2.0", "New address dreamerswimmingfoundation.org with clean page addresses (no .html), clearer phone notifications for students, trainers and admins, old QR posters keep working."],
   ["3.1.0", "Dates as DD/MM/YYYY everywhere, serial numbers in lists, payment and attendance filters with an attendance register, settings folded by default, clear past sessions, monthly subscription off by default, AI insights from Autopilot."],
@@ -25,8 +26,11 @@ const CHANGELOG = [
 const POOL = { lat: 22.7258249, lng: 88.476228 };      // default check-in point until an admin sets it at the pool
 const CHECKIN_RADIUS_M = 20;                            // keep in sync with firestore.rules
 // fee heads, exactly as printed in the BDSF bill book
-const HEADS = ["Admission Fees", "Subscription", "Development Fund", "Donation", "Swimer Development Fund", "Annual Meet", "Service Charge"];
-const PROOF_TYPES = ["Aadhaar card", "Birth certificate", "Voter card"];
+const BILL_HEADS = ["Admission Fees", "Subscription", "Development Fund", "Donation", "Swimer Development Fund", "Annual Meet", "Service Charge"];
+// office charges added in 3.3 (keep in sync with firestore.rules)
+const EXTRA_HEADS = ["Certificate Issue Charge", "ID Card Re-issue Charge", "Experience Certificate Charge", "Other Charges"];
+const HEADS = BILL_HEADS.concat(EXTRA_HEADS);
+const PROOF_TYPES = ["Aadhaar card", "Birth certificate", "Voter card", "Driving licence"];
 const ORG = {
   name: "DREAMER SWIMMING FOUNDATION",
   aff: "Affiliated to North 24 Paraganas District & B.S. Sport Association",
@@ -42,6 +46,22 @@ const PROGRAMS = ["Novice Training", "Semi-Advance Training", "Advance Training"
 const LEVELS = PROGRAMS.slice(0, 4);
 const BATCHES = ["Morning 6:00 AM", "Morning 6:40 AM", "Morning 7:20 AM", "Evening 4:00 PM", "Evening 4:40 PM",
   "Evening 5:20 PM", "Night 8:00 PM"];
+// batch packages (Settings → Payments): each has its own fees and batch times; these are used until the office saves its own
+const DEFAULT_PACKAGES = [
+  { name: "3 days a week", days: 3, batches: ["Tue · Thu · Sat — Morning 7:20 AM", "Sunday — Morning 6:00 AM"] },
+  { name: "5 days a week", days: 5, batches: BATCHES.slice() },
+];
+function pkgList(fees) {
+  const f = fees || {};
+  if (Array.isArray(f.packages) && f.packages.length) return f.packages.filter((x) => x && x.name);
+  return DEFAULT_PACKAGES.map((x) => Object.assign({ admission: f.admission || null, monthly: f.monthly || null }, x));
+}
+const pkgOf = (fees, name) => pkgList(fees).find((x) => x.name === name) || null;
+// what a student pays: their package's fee, else the general fee
+function feeFor(fees, pkgName, kind) { const k = pkgOf(fees, pkgName); return (k && +k[kind] > 0 ? +k[kind] : +((fees || {})[kind]) || 0) || null; }
+// every batch the office uses (built-in + package batch times), so filters and messages list them all
+function syncBatches(fees) { pkgList(fees).forEach((k) => (k.batches || []).forEach((b) => { if (b && !BATCHES.includes(b)) BATCHES.push(b); })); }
+const pkgBatches = (fees, name) => { const k = pkgOf(fees, name); return k && k.batches && k.batches.length ? k.batches : BATCHES; };
 const BLOOD = ["A+", "A−", "B+", "B−", "AB+", "AB−", "O+", "O−"];
 const MAG_CATS = ["Programs", "Competitions", "Events", "Magazine"];
 const JSPDF_URL = "vendor/jspdf.umd.min.js";   // self-hosted (no third-party script)
@@ -375,7 +395,7 @@ async function studentPortal() {
   S.portal = portal; applyPortal(portal);
   [S.session, S.site] = await Promise.all([getSession(portal), getSite()]);
   S.me = snap.exists() ? Object.assign({ id: snap.id }, snap.data()) : null;
-  S.fees = fees; S.staff = staff;
+  S.fees = fees; S.staff = staff; syncBatches(fees);
   renderStudent();
 }
 
@@ -442,7 +462,6 @@ function applicationForm(me) {
         <div class="field"><label for="a_dist">Dist. *</label><input id="a_dist" maxlength="60" value="${esc(d.dist || "North 24 Parganas")}"></div>
         <div class="field"><label for="a_pin">Pin code *</label><input id="a_pin" inputmode="numeric" maxlength="6" value="${esc(d.pin || "")}"></div>
         <div class="field"><label for="a_phone">Mobile No. (WhatsApp) *</label><input id="a_phone" type="tel" inputmode="numeric" maxlength="14" placeholder="10-digit mobile number" value="${esc(d.phone || "")}"></div>
-        <div class="field"><label for="a_resi">Resi No.</label><input id="a_resi" type="tel" inputmode="numeric" maxlength="15" value="${esc(d.resi || "")}"></div>
         <div class="field"><label for="a_emerg">Emergency contact No. *</label><input id="a_emerg" type="tel" inputmode="numeric" maxlength="14" value="${esc(d.emergency || "")}"></div>
         <div class="field"><label for="a_dob">Date of birth * <span class="hint">(5 years or older)</span></label><input id="a_dob" type="date" min="1930-01-01" max="${maxDob}" value="${esc(d.dob || "")}"></div>
         <div class="field"><label for="a_age">Age</label><input id="a_age" readonly tabindex="-1" placeholder="From date of birth"></div>
@@ -453,7 +472,8 @@ function applicationForm(me) {
         <div class="field"><label for="a_level">Novice / Swimmer *</label><select id="a_level">${opts(["Novice", "Swimmer"], d.level, "Select")}</select></div>
         <div class="field"><label for="a_occ">Parents' occupation</label><input id="a_occ" maxlength="80" value="${esc(d.occupation || "")}"></div>
         <div class="field"><label for="a_program">Program *</label><select id="a_program">${opts(PROGRAMS, prog, "Select a program")}</select></div>
-        <div class="field"><label for="a_batch">Preferred batch (time / day)</label><select id="a_batch">${opts(BATCHES, d.batch, "No preference")}</select></div>
+        <div class="field"><label for="a_pkg">Package *</label><select id="a_pkg">${pkgOpts(S.fees, d.package)}</select><p class="form-note" id="a_pkgFee"></p></div>
+        <div class="field"><label for="a_batch">Preferred batch (time / day)</label><select id="a_batch">${opts(pkgBatches(S.fees, d.package), d.batch, "No preference")}</select></div>
         <div class="field full photo-field">
           <label for="a_photo">Passport-size photo *</label>
           <div class="photo-row"><img id="a_prev" class="photo-prev" alt="Photo preview" ${safePhoto(d.photo) ? `src="${safePhoto(d.photo)}"` : "hidden"}>
@@ -465,7 +485,7 @@ function applicationForm(me) {
             <div class="field"><label for="a_proof">Photo or PDF</label><input id="a_proof" type="file" accept="image/*,application/pdf"></div>
           </div>
           <div id="a_pprev" class="proof-prev" hidden></div>
-          <p class="form-note">Any one: Aadhaar card, birth certificate or voter card. A photo, or a PDF up to 700 KB. For Aadhaar you may cover the first 8 digits (masked Aadhaar). Only the office can see it, and you can ask us to delete it after admission.</p>
+          <p class="form-note">Any one: Aadhaar card, birth certificate, voter card or driving licence. A photo, or a PDF up to 700 KB. For Aadhaar you may cover the first 8 digits (masked Aadhaar). Only the office can see it, and you can ask us to delete it after admission.</p>
         </fieldset>
         <div class="field full declaration">
           <p class="decl-title">Declaration</p>
@@ -479,13 +499,28 @@ function applicationForm(me) {
     </form>`;
 }
 
-async function readProof(file) {
+// package <select> options, and a batch <select> that follows the chosen package
+function pkgOpts(fees, sel) {
+  const list = pkgList(fees);
+  return `<option value="">Choose package</option>` + list.map((k) => `<option value="${esc(k.name)}"${k.name === sel ? " selected" : ""}>${esc(k.name)}${+k.admission > 0 ? ` · admission ${money(k.admission)}` : ""}</option>`).join("")
+    + (sel && !list.some((k) => k.name === sel) ? `<option selected>${esc(sel)}</option>` : "");
+}
+function wirePkgBatch(pkgSel, batchSel, noteEl, fees, blank = "No preference") {
+  if (!pkgSel || !batchSel) return;
+  const cur = batchSel.value, list = pkgBatches(fees, pkgSel.value);
+  batchSel.innerHTML = opts(list, list.includes(cur) ? cur : "", blank) + (cur && !list.includes(cur) && !pkgSel.value ? `<option selected>${esc(cur)}</option>` : "");
+  if (noteEl) {
+    const k = pkgOf(fees, pkgSel.value);
+    noteEl.textContent = k ? [+k.admission > 0 ? `Admission ${money(k.admission)}` : "", +k.monthly > 0 ? `${money(k.monthly)} a month` : ""].filter(Boolean).join(" · ") : "";
+  }
+}
+async function readProof(file, what = "Age proof") {
   if (!file) return null;
   if (file.type === "application/pdf") {
     if (file.size > 700 * 1024) throw new Error("This PDF is larger than 700 KB. Upload a photo of the document instead (it is compressed automatically), or a smaller PDF.");
     return { mime: "application/pdf", name: file.name.slice(0, 120), data: "data:application/pdf;base64," + await fileToBase64(file) };
   }
-  if (!/^image\//.test(file.type)) throw new Error("Age proof must be a photo or a PDF.");
+  if (!/^image\//.test(file.type)) throw new Error(what + " must be a photo or a PDF.");
   if (file.size > 20 * 1024 * 1024) throw new Error("That photo is too large. Please choose one under 20 MB.");
   return { mime: "image/jpeg", name: file.name.slice(0, 120), data: await resizeImage(file, 1600, 0.85, 700000) };
 }
@@ -499,6 +534,8 @@ function wireApplication() {
     $("#a_gconsent").closest(".field").hidden = !(a < 18);
   };
   $("#a_dob").addEventListener("change", syncAge); $("#a_dob").addEventListener("input", syncAge); syncAge();
+  const syncPkg = () => wirePkgBatch($("#a_pkg"), $("#a_batch"), $("#a_pkgFee"), S.fees);
+  $("#a_pkg").addEventListener("change", syncPkg); syncPkg();
   $("#a_photo").addEventListener("change", async (e) => {
     formError(form, "");
     try { photo = await compressPhoto(e.target.files[0]); $("#a_prev").src = photo; $("#a_prev").hidden = false; }
@@ -514,11 +551,11 @@ function wireApplication() {
   });
   if ($("#cancelEdit")) $("#cancelEdit").onclick = () => renderStudent();
   // draft autosave for new applications (text fields only, kept on this device until submitted)
-  const DK = "dsf_draft_" + user.uid, TEXT = ["a_name", "a_guardian", "a_mother", "a_addr", "a_po", "a_ps", "a_dist", "a_pin", "a_phone", "a_resi", "a_emerg", "a_dob", "a_gender", "a_height", "a_weight", "a_blood", "a_level", "a_occ", "a_program", "a_batch", "a_ptype"];
+  const DK = "dsf_draft_" + user.uid, TEXT = ["a_name", "a_guardian", "a_mother", "a_addr", "a_po", "a_ps", "a_dist", "a_pin", "a_phone", "a_emerg", "a_dob", "a_gender", "a_height", "a_weight", "a_blood", "a_level", "a_occ", "a_program", "a_pkg", "a_batch", "a_ptype"];
   if (!S.me) {
     try {
       const saved = JSON.parse(localStorage.getItem(DK) || "null");
-      if (saved) { TEXT.forEach((k) => { if (saved[k] && $("#" + k)) $("#" + k).value = saved[k]; }); syncAge(); const n = $(".adm-head .form-note"); if (n) n.textContent = "Your unfinished form was restored. Fields marked * are required."; }
+      if (saved) { TEXT.forEach((k) => { if (saved[k] && $("#" + k)) { $("#" + k).value = saved[k]; if (k === "a_pkg") syncPkg(); } }); syncAge(); const n = $(".adm-head .form-note"); if (n) n.textContent = "Your unfinished form was restored. Fields marked * are required."; }
     } catch (e) { /* ignore */ }
     let tmr = null;
     form.addEventListener("input", () => { clearTimeout(tmr); tmr = setTimeout(() => { try { const o = {}; TEXT.forEach((k) => (o[k] = $("#" + k).value)); localStorage.setItem(DK, JSON.stringify(o)); } catch (e) { /* ignore */ } }, 600); });
@@ -529,9 +566,9 @@ function wireApplication() {
     const data = {
       name: v("#a_name").toUpperCase(), guardian: v("#a_guardian"), mother: v("#a_mother"), address: v("#a_addr").toUpperCase(),
       po: v("#a_po"), ps: v("#a_ps"), dist: v("#a_dist"), pin: v("#a_pin").replace(/\D/g, ""),
-      phone: normPhone(v("#a_phone")), resi: v("#a_resi").replace(/[^\d+ -]/g, ""), emergency: normPhone(v("#a_emerg")),
+      phone: normPhone(v("#a_phone")), emergency: normPhone(v("#a_emerg")),
       dob: v("#a_dob"), gender: v("#a_gender"), height: v("#a_height"), weight: v("#a_weight"), blood: v("#a_blood"),
-      level: v("#a_level"), occupation: v("#a_occ"), program: v("#a_program"), batch: v("#a_batch"),
+      level: v("#a_level"), occupation: v("#a_occ"), program: v("#a_program"), package: v("#a_pkg"), batch: v("#a_batch"),
       proofType: v("#a_ptype"), photo, consent: $("#a_consent").checked, guardianConsent: $("#a_gconsent").checked, email: user.email || "",
     };
     const age = ageOn(data.dob), minor = age < 18;
@@ -550,9 +587,10 @@ function wireApplication() {
     if (!data.gender) return fail("#a_gender", "Please choose Sex (M/F).");
     if (!data.level) return fail("#a_level", "Please choose Novice or Swimmer.");
     if (!data.program) return fail("#a_program", "Please choose a program.");
+    if (!data.package) return fail("#a_pkg", "Please choose the package (how many days a week).");
     if (!photo) return fail("#a_photo", "Please add a passport-size photo.");
     if (!data.proofType) return fail("#a_ptype", "Please choose which age proof you are uploading.");
-    if (!proof && (!S.me || !S.me.proofType)) return fail("#a_proof", "Please upload the age proof (Aadhaar card, birth certificate or voter card).");
+    if (!proof && (!S.me || !S.me.proofType)) return fail("#a_proof", "Please upload the age proof (Aadhaar card, birth certificate, voter card or driving licence).");
     if (!data.consent) return fail("#a_consent", "Please accept the declaration.");
     if (minor && !data.guardianConsent) return fail("#a_gconsent", "For swimmers under 18, a parent or guardian must accept the declaration.");
     if (!minor) data.guardianConsent = false;
@@ -571,18 +609,20 @@ function wireApplication() {
 }
 
 // ---------- fee payment (admission + later fees)
-function payForm(mode, idPrefix = "p") {
+function payForm(mode, idPrefix = "p", preset = null) {
   const upi = !!CFG.upiId, adm = mode === "admission", fees = S.fees || {};
   const subOn = ((A && A.portal) || (S && S.portal) || {}).monthlySub === true;
-  const def = (h) => (h === "Admission Fees" && adm ? fees.admission : h === "Subscription" && !adm && subOn ? fees.monthly : "") || "";
-  const rows = (adm ? HEADS : HEADS.filter((h) => h !== "Admission Fees")).map((h) => {
-    const fixed = adm && h === "Admission Fees" && fees.admission;
+  const rd = !!(S.me && S.me.status === "readmit"), pk = S.me && (rd && S.me.readmitPackage ? S.me.readmitPackage : S.me.package), admFee = feeFor(fees, pk, "admission"), monFee = feeFor(fees, pk, "monthly");
+  const def = (h) => (h === "Admission Fees" && (adm || rd) ? admFee : h === "Subscription" && !adm && !rd && subOn ? monFee : "") || "";
+  const shownHeads = preset ? Object.keys(preset.items || {}) : (adm || rd ? HEADS : HEADS.filter((h) => h !== "Admission Fees"));
+  const rows = shownHeads.map((h) => {
+    const fixed = (adm && h === "Admission Fees" && admFee) || !!preset;
     return `<div class="head-row"><label for="${idPrefix}_h${HEADS.indexOf(h)}">${esc(h)}${adm && h === "Admission Fees" ? " *" : ""}</label>
-      <span class="rs"><i>₹</i><input id="${idPrefix}_h${HEADS.indexOf(h)}" data-head="${esc(h)}" type="number" min="0" step="1" inputmode="numeric" placeholder="0" value="${esc(def(h))}"${fixed ? " readonly" : ""}></span></div>
-      ${h === "Subscription" ? `<div class="head-row sub-month" id="${idPrefix}_monthWrap" hidden><label for="${idPrefix}_month">Subscription for month</label><input id="${idPrefix}_month" type="month" value="${istDay().slice(0, 7)}"></div>` : ""}`;
+      <span class="rs"><i>₹</i><input id="${idPrefix}_h${HEADS.indexOf(h)}" data-head="${esc(h)}" type="number" min="0" step="1" inputmode="numeric" placeholder="0" value="${esc(preset ? preset.items[h] : def(h))}"${fixed ? " readonly" : ""}></span></div>
+      ${h === "Subscription" && !preset ? `<div class="head-row sub-month" id="${idPrefix}_monthWrap" hidden><label for="${idPrefix}_month">Subscription for month</label><input id="${idPrefix}_month" type="month" value="${istDay().slice(0, 7)}"></div>` : ""}`;
   }).join("");
   return `
-    <form class="pay-form" id="${idPrefix}Form" novalidate>
+    <form class="pay-form" id="${idPrefix}Form" novalidate${preset && preset.chargeId ? ` data-charge="${esc(preset.chargeId)}"` : ""}>
       <div class="heads"><p class="heads-title">Payment for <span class="hint">(enter the amount next to each item you are paying)</span></p>${rows}
         <div class="head-row total"><span>Total</span><b id="${idPrefix}_total">₹0</b></div></div>
       <div class="form-grid">
@@ -640,6 +680,7 @@ function wirePayForm(idPrefix, mode, onDone) {
     if (!(amount >= 1 && amount <= 100000)) { const f1 = $("[data-head]", form); if (f1) f1.focus(); return formError(form, "Enter the amount next to what you are paying for."); }
     if (m === "upi" && !/^\d{12}$/.test(utr)) { $("#" + idPrefix + "_utr").focus(); return formError(form, "Enter the 12-digit UTR / UPI reference number from your UPI app (see “Where do I find the UTR?”)."); }
     const pay = { uid: user.uid, name: S.me.name, studentId: S.me.studentId || "", purpose: purpose(), items: it, amount, method: m, status: "pending", createdAt: F.serverTimestamp() };
+    if (form.dataset.charge) pay.chargeId = form.dataset.charge;
     if (m === "upi") { pay.utr = utr; if (shot) pay.shot = shot; }
     // a UPI payment's document id is its UTR, so the database itself refuses the same UTR twice
     const ref = m === "upi" ? F.doc(db, "payments", "upi_" + utr) : F.doc(F.collection(db, "payments"));
@@ -654,12 +695,12 @@ function wirePayForm(idPrefix, mode, onDone) {
 }
 
 function feeStep() {
-  const fee = S.fees.admission;
+  const fee = feeFor(S.fees, S.me && S.me.package, "admission");
   return `${timeline("applied")}
     <div class="portal-grid">
       <section class="form-card">
         <h3>Pay the admission fee</h3>
-        <p class="form-note">${fee ? `The admission fees are <b>${money(fee)}</b>. You can pay other items (such as the first month's subscription) together.` : "Our team will tell you the admission fees if you don't know them yet."}</p>
+        <p class="form-note">${fee ? `The admission fees${S.me && S.me.package ? ` for <b>${esc(S.me.package)}</b>` : ""} are <b>${money(fee)}</b>. You can pay other items (such as the first month's subscription) together.` : "Our team will tell you the admission fees if you don't know them yet."}</p>
         ${payForm("admission", "adm")}
       </section>
       ${appSummary()}
@@ -679,7 +720,7 @@ function appSummary() {
   const me = S.me;
   return `<section class="form-card summary">
       <h3>Your application</h3>
-      <div class="summary-head">${safePhoto(me.photo) ? `<img src="${safePhoto(me.photo)}" alt="" class="avatar-lg">` : ""}<div><b>${esc(me.name)}</b><span>${esc(me.program)}</span><span>${esc(me.batch || "No batch preference")}</span></div></div>
+      <div class="summary-head">${safePhoto(me.photo) ? `<img src="${safePhoto(me.photo)}" alt="" class="avatar-lg">` : ""}<div><b>${esc(me.name)}</b><span>${esc(me.program)}</span><span>${esc([me.package, me.batch || "No batch preference"].filter(Boolean).join(" · "))}</span></div></div>
       <dl class="info-grid"><dt>Date of birth</dt><dd>${fmtDate(me.dob)} (age ${ageOn(me.dob)})</dd><dt>Mobile</dt><dd>${esc(me.phone)}</dd><dt>Emergency</dt><dd>${esc(me.emergency)}</dd>${me.guardian ? `<dt>Father / guardian</dt><dd>${esc(me.guardian)}</dd>` : ""}<dt>Age proof</dt><dd>${esc(me.proofType || "Not uploaded")}</dd></dl>
       <div class="cta-row"><button type="button" class="btn btn-outline btn-sm" id="editApp">Edit admission form</button><button type="button" class="btn btn-outline btn-sm" data-admform>Download admission form (PDF)</button></div>
     </section>`;
@@ -713,6 +754,20 @@ async function loadMyPayments() {
   } catch (e) { box.innerHTML = `<p class="form-note">${esc(errText(e))}</p>`; return []; }
 }
 
+// ---------- dues the office has charged (certificate, ID card re-issue, Annual Meet…)
+async function loadMyDues(pays) {
+  const box = $("#myDues"); if (!box) return;
+  let dues = [];
+  try { dues = (await myList("charges")).filter((c) => c.status === "due").sort((a, b) => (toDate(b.at) || 0) - (toDate(a.at) || 0)); } catch (e) { box.innerHTML = ""; return; }
+  const sent = new Set((pays || []).filter((x) => x.chargeId && x.status === "pending").map((x) => x.chargeId));
+  box.innerHTML = dues.length ? `<div class="dues"><p class="heads-title">To pay</p>${dues.map((c) => `<div class="mini-row due-row"><span><b>${esc(Object.keys(c.items || {}).join(" + "))}</b><small>${c.note ? esc(c.note) + " · " : ""}${fmtDate(c.at)}</small></span><span>${money(c.amount)} ${sent.has(c.id) ? `<span class="badge info">Sent, being checked</span>` : `<button type="button" class="btn btn-coral btn-sm" data-paydue="${esc(c.id)}">Pay</button>`}</span></div>`).join("")}</div>` : "";
+  $$("[data-paydue]", box).forEach((b) => (b.onclick = () => {
+    const c = dues.find((x) => x.id === b.dataset.paydue);
+    const dlg = modal(`<h3>Pay ${money(c.amount)}</h3><p class="form-note">${esc(Object.keys(c.items || {}).join(" + "))}${c.note ? " · " + esc(c.note) : ""}</p>${payForm("other", "due", { items: c.items, chargeId: c.id })}`);
+    wirePayForm("due", "other", async (pay, ref) => { await F.setDoc(ref, pay); dlg.close(); toast("Payment details submitted."); const l = await loadMyPayments(); loadMyDues(l); });
+  }));
+}
+
 // ---------- dashboard
 
 // ---------- re-admission form (inactive students)
@@ -721,7 +776,8 @@ function readmitForm(me) {
     <div class="adm-head"><span class="adm-tag">Re-admission</span><h3>${esc(me.name)} · ${esc(me.studentId || "")}</h3><p class="form-note">Update anything that has changed. Name and date of birth stay as on your first admission form.</p></div>
     <div class="form-grid">
       <div class="field"><label for="r_program">Program</label><select id="r_program">${opts(PROGRAMS, me.program)}</select></div>
-      <div class="field"><label for="r_batch">Preferred batch</label><select id="r_batch">${opts(BATCHES, me.batch, "No preference")}</select></div>
+      <div class="field"><label for="r_pkg">Package *</label><select id="r_pkg">${pkgOpts(S.fees, me.package)}</select><p class="form-note" id="r_pkgFee"></p></div>
+      <div class="field"><label for="r_batch">Preferred batch</label><select id="r_batch">${opts(pkgBatches(S.fees, me.package), me.batch, "No preference")}</select></div>
       <div class="field"><label for="r_phone">Mobile No. (WhatsApp) *</label><input id="r_phone" type="tel" inputmode="numeric" maxlength="14" value="${esc(me.phone || "")}"></div>
       <div class="field"><label for="r_emerg">Emergency contact No. *</label><input id="r_emerg" type="tel" inputmode="numeric" maxlength="14" value="${esc(me.emergency || "")}"></div>
       <div class="field"><label for="r_guardian">Father's / Guardian name</label><input id="r_guardian" maxlength="80" value="${esc(me.guardian || "")}"></div>
@@ -736,13 +792,16 @@ function readmitForm(me) {
 function wireReadmit() {
   const f = $("#rdForm"); if (!f) return;
   $("#rdCancel").onclick = () => renderStudent();
+  const syncPkg = () => wirePkgBatch($("#r_pkg"), $("#r_batch"), $("#r_pkgFee"), S.fees);
+  $("#r_pkg").onchange = syncPkg; syncPkg();
   f.addEventListener("submit", async (ev) => {
     ev.preventDefault(); formError(f, "");
     const v = (id) => $(id).value.trim();
     const d = { phone: normPhone(v("#r_phone")), emergency: normPhone(v("#r_emerg")), guardian: v("#r_guardian"), occupation: v("#r_occ"), address: v("#r_addr").toUpperCase(),
-      height: v("#r_height"), weight: v("#r_weight"), readmitProgram: v("#r_program"), readmitBatch: v("#r_batch"), consent: true, status: "readmit", readmitAt: F.serverTimestamp(), updatedAt: F.serverTimestamp() };
+      height: v("#r_height"), weight: v("#r_weight"), readmitProgram: v("#r_program"), readmitPackage: v("#r_pkg"), readmitBatch: v("#r_batch"), consent: true, status: "readmit", readmitAt: F.serverTimestamp(), updatedAt: F.serverTimestamp() };
     if (!/^[6-9]\d{9}$/.test(d.phone)) { $("#r_phone").focus(); return formError(f, "Please enter a valid 10-digit mobile number."); }
     if (!/^[6-9]\d{9}$/.test(d.emergency)) { $("#r_emerg").focus(); return formError(f, "Please enter a valid emergency contact number."); }
+    if (!d.readmitPackage) { $("#r_pkg").focus(); return formError(f, "Please choose the package."); }
     if (!$("#r_consent").checked) return formError(f, "Please confirm your details and accept the declaration.");
     try { await busy(f.querySelector("[type=submit]"), "Sending…", () => F.updateDoc(F.doc(db, "students", user.uid), d)); toast("Re-admission request sent."); await studentPortal(); }
     catch (e) { formError(f, String(e.code || "").includes("permission-denied") ? "Re-admissions are closed right now. Please contact the office." : errText(e)); }
@@ -753,7 +812,7 @@ function dashboard() {
   const me = S.me;
   return `
     ${me.status === "inactive" && S.portal.admissionsOpen ? `<section class="form-card wide readmit-cta"><div><h3>Come back for ${sessionOpen(S.session) ? esc(S.session.name) : "the new session"}</h3><p class="form-note">Re-admission keeps your Student ID (${esc(me.studentId || "")}), attendance history and certificates. Check your details, choose a batch and send the request.</p></div><button type="button" class="btn btn-coral" id="readmitGo">Apply for re-admission</button></section>` : ""}
-    ${me.status === "readmit" ? `<section class="form-card wide readmit-cta"><div><h3>Re-admission requested</h3><p class="form-note">Sent ${fmtDate(me.readmitAt)} · ${esc(me.readmitProgram || me.program)} · ${esc(me.readmitBatch || "any batch")}. Pay the re-admission fee below (Pay a fee → Admission Fees); the office will confirm.</p></div><button type="button" class="btn btn-outline btn-sm" id="readmitCancel">Cancel request</button></section>` : ""}
+    ${me.status === "readmit" ? `<section class="form-card wide readmit-cta"><div><h3>Re-admission requested</h3><p class="form-note">Sent ${fmtDate(me.readmitAt)} · ${esc(me.readmitProgram || me.program)} · ${esc([me.readmitPackage, me.readmitBatch || "any batch"].filter(Boolean).join(", "))}. Pay the re-admission fee below (Pay a fee → Admission Fees); the office will confirm.</p></div><button type="button" class="btn btn-outline btn-sm" id="readmitCancel">Cancel request</button></section>` : ""}
     ${me.status === "inactive" ? `<p class="callout warn">Your membership is inactive${me.session && S.session && me.session !== S.session.id ? " (your last session has ended)" : ""}. ${sessionOpen(S.session) ? `<b>${esc(S.session.name)}</b> is open (${monthSpan(S.session.start, S.session.end)}). Contact the office or pay the subscription below to renew.` : "Contact the office to renew when the next session opens."}</p>` : ""}
     ${me.status === "active" ? `<div class="push-row">${pushButton()}</div>` : ""}
     ${me.status === "active" && S.session ? `<p class="session-chip"><span>${esc(S.session.name)}</span> ${monthSpan(S.session.start, S.session.end)} · membership valid till ${fmtDate(me.validTill)}</p>` : ""}
@@ -775,7 +834,7 @@ function dashboard() {
       <h4 class="mini-h">Badges</h4><div class="badges" id="badgeRow"></div></section>
     <div class="portal-grid">
       <section class="form-card" id="d-certs"><h3>Certificates</h3><div id="certBox" class="mini-list"><p class="form-note">Loading…</p></div></section>
-      <section class="form-card" id="payments"><h3>Payments</h3><div id="myPayments" class="mini-list"><p class="form-note">Loading…</p></div>
+      <section class="form-card" id="payments"><h3>Payments</h3><div id="myDues"></div><div id="myPayments" class="mini-list"><p class="form-note">Loading…</p></div>
         <details class="pay-details"><summary class="btn btn-coral btn-sm">Pay a fee</summary>${payForm("other", "fee")}</details></section>
     </div>
     <section class="form-card wide" id="d-profile"><div class="sec-head"><h3>My profile</h3><span class="toolbar"><button type="button" class="btn btn-outline btn-sm" data-admform>Admission form (PDF)</button><button type="button" class="btn btn-outline btn-sm" id="profEdit">Edit details</button></span></div>
@@ -797,7 +856,7 @@ async function wireDashboard() {
   $("#idDl").onclick = () => $("#idCanvas").toBlob((b) => download((me.studentId || "student-id") + ".png", b), "image/png");
   $("#idPrint").onclick = () => printImage($("#idCanvas").toDataURL("image/png"), me.studentId, "85.6mm 54mm");
   wirePayForm("fee", "other", async (pay, ref) => { await F.setDoc(ref, pay); toast("Payment details submitted."); $(".pay-details").open = false; loadMyPayments(); });
-  loadMyPayments();
+  loadMyPayments().then(loadMyDues);
 
   // attendance
   let att = [];
@@ -864,11 +923,11 @@ async function wireDashboard() {
 // ---------- student profile (view + self edit)
 function profileView(me) {
   const row = (k, v) => `<dt>${k}</dt><dd>${esc(v || "—")}</dd>`;
-  return `<dl class="info-grid">${row("Name", me.name)}<dt>Date of birth</dt><dd>${fmtDate(me.dob)} (age ${ageOn(me.dob)})</dd>${row("Sex", me.gender)}${row("Program", me.program)}${row("Batch", me.batch)}${row("Novice / Swimmer", me.level)}
-    ${row("Father / guardian", me.guardian)}${row("Mother", me.mother)}${row("Parents' occupation", me.occupation)}${row("Mobile", me.phone)}${row("Resi No.", me.resi)}${row("Emergency", me.emergency)}
+  return `<dl class="info-grid">${row("Name", me.name)}<dt>Date of birth</dt><dd>${fmtDate(me.dob)} (age ${ageOn(me.dob)})</dd>${row("Sex", me.gender)}${row("Program", me.program)}${row("Package", me.package)}${row("Batch", me.batch)}${row("Novice / Swimmer", me.level)}
+    ${row("Father / guardian", me.guardian)}${row("Mother", me.mother)}${row("Parents' occupation", me.occupation)}${row("Mobile", me.phone)}${row("Emergency", me.emergency)}
     ${row("Postal address", me.address)}${row("P.O. / P.S.", [me.po, me.ps].filter(Boolean).join(" / "))}${row("Dist. / Pin", [me.dist, me.pin].filter(Boolean).join(" - "))}
     ${row("Height / Weight", [me.height && me.height + " cm", me.weight && me.weight + " kg"].filter(Boolean).join(" / "))}${row("Blood group", me.blood)}${row("Age proof", me.proofType)}${row("Email", me.email || user.email)}</dl>
-    <p class="form-note">To change your name, date of birth, program or batch, contact the office.</p>`;
+    <p class="form-note">To change your name, date of birth, program, package or batch, contact the office.</p>`;
 }
 function editMyProfile() {
   const me = S.me; let photo = safePhoto(me.photo);
@@ -902,7 +961,7 @@ function editMyProfile() {
 //  PRINTED FORMS (same layout as the BDSF paper admission form and bill book)
 // =====================================================================
 async function pdfKit() { if (!window.jspdf) await loadScript(JSPDF_URL); return window.jspdf.jsPDF; }
-const pdfTxt = (v) => String(v == null ? "" : v).replace(/₹/g, "Rs. ").replace(/[–—−]/g, "-").replace(/[^\x20-\x7E]/g, "").trim();
+const pdfTxt = (v) => String(v == null ? "" : v).replace(/₹/g, "Rs. ").replace(/\s*·\s*/g, ", ").replace(/[–—−]/g, "-").replace(/[^\x20-\x7E]/g, "").trim();
 function pdfDots(doc, x1, x2, y) {
   doc.setLineDashPattern([0.4, 1.6], 0); doc.setLineWidth(0.8); doc.setLineCap("round");
   doc.line(x1, y + 1.6, x2, y + 1.6); doc.setLineDashPattern([], 0); doc.setLineCap("butt");
@@ -966,7 +1025,7 @@ async function admissionFormPdf(st, opt = {}) {
   pdfField(doc, "Postal Address (Block Letter)", L, 282, R, addr[0] || "");
   pdfField(doc, "", L, 300, R, addr.slice(1).join(" "));
   pdfField(doc, "P.O.-", L, 318, 171, st.po); pdfField(doc, "P.S.-", 175, 318, 318, st.ps); pdfField(doc, "Dist.", 322, 318, R, st.dist);
-  pdfField(doc, "Pin Code", L, 335, 171, st.pin); pdfField(doc, "Mobile No.", 175, 335, 316, st.phone); pdfField(doc, "Resi No.", 320, 335, R, st.resi);
+  pdfField(doc, "Pin Code", L, 335, 171, st.pin); pdfField(doc, "Mobile No.", 175, 335, R, st.phone);
   pdfField(doc, "Date of Birth", L, 352, 262, st.dob ? fmtDate(st.dob) : ""); pdfField(doc, "Age", 266, 352, R, age === "" || isNaN(age) ? "" : age + " years");
   pdfField(doc, "Sex (M/F)", L, 369.5, 137, st.gender ? st.gender[0] : ""); pdfField(doc, "Height", 142.5, 369.5, 224, st.height ? st.height + " cm" : "");
   pdfField(doc, "Weight", 229, 369.5, 312, st.weight ? st.weight + " kg" : ""); pdfField(doc, "Blood Group", 316.5, 369.5, R, st.blood ? st.blood.replace("−", "-") : "");
@@ -1002,7 +1061,7 @@ async function admissionFormPdf(st, opt = {}) {
     doc.setDrawColor(...K);
   }
   const act = st.status === "active";
-  pdfField(doc, "2. Time / Day", 263, 662.5, 435, act ? st.batch : "");
+  pdfField(doc, "2. Time / Day", 263, 662.5, 435, act ? [st.package, st.batch].filter(Boolean).join(", ") : "");
   pdfField(doc, "3. Membership No.", L, 688, 191, act ? st.studentId : ""); pdfField(doc, "4. Bill No.", 263, 688, 435, act ? opt.billNo : "");
   pdfField(doc, "5. Date", L, 715, 191, act && st.approvedAt ? fmtDate(st.approvedAt) : ""); pdfField(doc, "6. Renewal Date", 263, 715, 435, act && st.validTill ? fmtDate(st.validTill) : "");
   doc.setLineWidth(0.7); doc.line(41, 757, 166, 757); doc.line(294, 757, 420, 757);
@@ -1034,14 +1093,18 @@ async function receiptPdf(p, st) {
   pdfField(doc, "Address", 46, 173, 579, address.toUpperCase(), { size: 10 });
   // table
   doc.setLineWidth(0.9); doc.rect(46, 181, 533, 138);
-  doc.line(484, 181, 484, 319); doc.line(556, 181, 556, 319); doc.line(484, 199, 579, 199); doc.line(484, 296.5, 579, 296.5);
+  doc.line(484, 181, 484, 319); doc.line(556, 181, 556, 319); doc.line(484, 199, 579, 199);
+  if (Object.keys(payItems(p)).every((h) => BILL_HEADS.includes(h))) doc.line(484, 296.5, 579, 296.5);
   doc.setFont("helvetica", "bold"); doc.setFontSize(9.5); doc.text("Rs.", 520, 194, { align: "center" }); doc.text("P.", 567.5, 194, { align: "center" });
-  const items = payItems(p), ys = [209.5, 226, 242, 258.5, 275, 291, 307.5];
-  HEADS.forEach((h, i) => {
-    doc.setFont("helvetica", "normal"); doc.setFontSize(9.6); doc.setTextColor(...K); doc.text(h, 53, ys[i]);
-    pdfDots(doc, 53 + doc.getTextWidth(h) + 2, 481, ys[i]);
+  // the seven printed bill-book heads, then any office charge on this receipt (rows get closer when there are more)
+  const items = payItems(p), rowsH = BILL_HEADS.concat(Object.keys(items).filter((h) => !BILL_HEADS.includes(h) && items[h] > 0));
+  const step = Math.min(16.33, 116 / rowsH.length), fs = rowsH.length > 7 ? Math.max(7.4, 9.6 - (rowsH.length - 7) * 0.5) : 9.6;
+  rowsH.forEach((h, i) => {
+    const y = 209.5 + i * step;
+    doc.setFont("helvetica", "normal"); doc.setFontSize(fs); doc.setTextColor(...K); doc.text(h, 53, y);
+    pdfDots(doc, 53 + doc.getTextWidth(h) + 2, 481, y);
     const v = items[h];
-    if (v > 0) { doc.setFont("helvetica", "bold"); doc.setFontSize(10); doc.setTextColor(...INK); doc.text(Number(v).toLocaleString("en-IN"), 550, ys[i], { align: "right" }); doc.text("00", 567.5, ys[i], { align: "center" }); }
+    if (v > 0) { doc.setFont("helvetica", "bold"); doc.setFontSize(fs + 0.4); doc.setTextColor(...INK); doc.text(Number(v).toLocaleString("en-IN"), 550, y, { align: "right" }); doc.text("00", 567.5, y, { align: "center" }); }
   });
   doc.setTextColor(...K);
   doc.setLineWidth(0.7); doc.line(63, 337, 173, 337); doc.line(458, 337, 563, 337);
@@ -1121,8 +1184,8 @@ async function myDataPdf(me, att, pay, certs) {
   doc.text(`Generated on ${fmtDate(new Date())} at ${fmtTime(new Date())} for ${txt(user.email)}`, M, y); y += 4;
   section("Student profile");
   const top = y;
-  const fields = [["Name", me.name], ["Student ID", me.studentId], ["Status", st(me.status)], ["Program", me.program], ["Batch", me.batch], ["Valid till", me.validTill && fmtDate(me.validTill)],
-    ["Date of birth", fmtDate(me.dob)], ["Sex", me.gender], ["Novice / Swimmer", me.level], ["Mobile", me.phone], ["Resi No.", me.resi], ["Emergency contact", me.emergency], ["Father / guardian", me.guardian], ["Mother", me.mother], ["Parents' occupation", me.occupation],
+  const fields = [["Name", me.name], ["Student ID", me.studentId], ["Status", st(me.status)], ["Program", me.program], ["Package", me.package], ["Batch", me.batch], ["Valid till", me.validTill && fmtDate(me.validTill)],
+    ["Date of birth", fmtDate(me.dob)], ["Sex", me.gender], ["Novice / Swimmer", me.level], ["Mobile", me.phone], ["Emergency contact", me.emergency], ["Father / guardian", me.guardian], ["Mother", me.mother], ["Parents' occupation", me.occupation],
     ["P.O. / P.S.", [me.po, me.ps].filter(Boolean).join(" / ")], ["Dist. / Pin", [me.dist, me.pin].filter(Boolean).join(" - ")], ["Height / weight", [me.height && me.height + " cm", me.weight && me.weight + " kg"].filter(Boolean).join(" / ")], ["Age proof", me.proofType],
     ["Guardian consent", me.guardianConsent ? "Given" : "-"], ["Blood group", me.blood], ["Address", me.address], ["Email", me.email], ["Applied on", fmtDate(me.createdAt)]];
   fields.forEach(([k, v]) => {
@@ -1314,8 +1377,10 @@ function batchMinutes(b) {
 }
 function nextBatchBox(batch) {
   const box = $("#nextBatch"), start = batchMinutes(batch); if (start == null || !box) return;
-  const morning = /^Morning/.test(batch);
-  const runs = (dow) => dow !== 1 && (dow !== 0 || morning);                               // Sunday: morning batches only
+  const morning = /Morning/.test(batch);
+  // custom batch times may name their days ("Tue · Thu · Sat — Morning 7:20 AM"); otherwise every open day
+  const named = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d, i) => (new RegExp("\\b" + d, "i").test(String(batch).replace(/\d+:\d+.*$/, "")) ? i : -1)).filter((i) => i >= 0);
+  const runs = (dow) => named.length ? named.includes(dow) : dow !== 1 && (dow !== 0 || morning);   // Sunday: morning batches only
   const tick = () => {
     const now = new Date(), p = {};
     new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(now).forEach((x) => (p[x.type] = x.value));
@@ -1539,6 +1604,7 @@ async function staffPortal() {
   setRole("staff");
   A.role = A.staff.role;
   A.portal = await getPortal(); applyPortal(A.portal); A.session = await getSession(A.portal);
+  A.fees = await getFees(); S.fees = A.fees; syncBatches(A.fees);
   startIdleGuard(+A.portal.staffIdleMin || 0);
   try { if (!sessionStorage.getItem("dsf_logged_" + user.uid)) { sessionStorage.setItem("dsf_logged_" + user.uid, "1"); logAct("Signed in", A.role); } } catch (e) { /* ignore */ }
   const tabs = A.role === "admin" ? TABS_ADMIN : trainerTabs();
@@ -1574,7 +1640,8 @@ async function deleteRefs(refs, onProgress) {
 const whereRefs = async (col, field, val) => (await F.getDocs(F.query(F.collection(db, col), F.where(field, "==", val)))).docs.map((d) => d.ref);
 async function eraseStudent(st) {
   const refs = [F.doc(db, "students", st.id), F.doc(db, "roster", st.id), F.doc(db, "proofs", st.id)];
-  const [pays, atts, certs] = await Promise.all([whereRefs("payments", "uid", st.id), whereRefs("attendance", "uid", st.id), F.getDocs(F.query(F.collection(db, "certificates"), F.where("uid", "==", st.id)))]);
+  const [pays, atts, certs, dues] = await Promise.all([whereRefs("payments", "uid", st.id), whereRefs("attendance", "uid", st.id), F.getDocs(F.query(F.collection(db, "certificates"), F.where("uid", "==", st.id))), whereRefs("charges", "uid", st.id).catch(() => [])]);
+  refs.push(...dues);
   certs.docs.forEach((d) => { refs.push(d.ref, F.doc(db, "cert_public", d.id)); });
   const hist = (await F.getDocs(F.collection(db, "students", st.id, "history")).catch(() => ({ docs: [] }))).docs.map((d) => d.ref);
   await deleteRefs(refs.concat(atts));
@@ -1596,7 +1663,7 @@ function wireErase(p, list, after) {
   }));
 }
 const FRESH = [
-  ["students", "Students, applications and age proofs", ["students", "roster", "proofs"]],
+  ["students", "Students, applications, age proofs and dues", ["students", "roster", "proofs", "charges"]],
   ["attendance", "Attendance", ["attendance"]],
   ["certificates", "Certificates", ["certificates", "cert_public"]],
   ["notices", "Notices", ["notices"]],
@@ -1654,7 +1721,7 @@ function attentionPanel(st, pay) {
 async function setupChecklist() {
   const [fees, kiosk, pt, cnt] = await Promise.all([getFees(), F.getDoc(F.doc(db, "kiosk", "current")), F.getDoc(F.doc(db, "settings", "checkin")), F.getDoc(F.doc(db, "meta", "counters"))].map((x) => x.catch(() => null)));
   const items = [
-    [!!(fees && fees.admission), "Set the admission fees", "settings"],
+    [!!(fees && (fees.admission || pkgList(fees).some((k) => +k.admission > 0))), "Set the admission fees", "settings"],
     [!!(CFG.upiId), "Add your UPI ID so students see a payment QR", "settings"],
     [!!(cnt && cnt.exists() && typeof cnt.data().bill === "number"), "Set the next bill (receipt) number (Settings → Payments → Save)", "settings"],
     [!!(kiosk && kiosk.exists() && kiosk.data().code && !kiosk.data().day), "Create the check-in QR", "attendance"],
@@ -1738,8 +1805,8 @@ async function tApplications(p) {
   p.innerHTML = `<p class="list-count">${plural(list.length, "application")} waiting</p>` + list.map((s, i) => {
     const adm = pay.filter((x) => x.uid === s.id && isAdmissionPay(x));
     return `<article class="app-card" data-id="${s.id}">
-      ${s.status === "readmit" ? `<p class="readmit-tag"><span class="badge info">Re-admission</span> ${esc(s.studentId || "")} · requested ${fmtDate(s.readmitAt)} · wants ${esc(s.readmitProgram || s.program)} / ${esc(s.readmitBatch || "any batch")}</p>` : ""}
-      <div class="app-head">${safePhoto(s.photo) ? `<img src="${safePhoto(s.photo)}" alt="" class="avatar-lg">` : ""}<div><h3><span class="sl">${i + 1}</span>${esc(s.name)}</h3><p>${esc(s.program)} · ${esc(s.batch || "No batch preference")}</p><p class="form-note">Applied ${fmtDate(s.createdAt)} · ${badge(s.status)}</p></div></div>
+      ${s.status === "readmit" ? `<p class="readmit-tag"><span class="badge info">Re-admission</span> ${esc(s.studentId || "")} · requested ${fmtDate(s.readmitAt)} · wants ${esc(s.readmitProgram || s.program)} / ${esc([s.readmitPackage, s.readmitBatch || "any batch"].filter(Boolean).join(", "))}</p>` : ""}
+      <div class="app-head">${safePhoto(s.photo) ? `<img src="${safePhoto(s.photo)}" alt="" class="avatar-lg">` : ""}<div><h3><span class="sl">${i + 1}</span>${esc(s.name)}</h3><p>${esc(s.program)} · ${esc([s.package, s.batch || "No batch preference"].filter(Boolean).join(" · "))}</p><p class="form-note">Applied ${fmtDate(s.createdAt)} · ${badge(s.status)}</p></div></div>
       <dl class="info-grid"><dt>Age</dt><dd>${ageOn(s.dob)} (born ${fmtDate(s.dob)})${ageOn(s.dob) < 5 ? ` <span class="badge bad">Under 5</span>` : ""}</dd><dt>Sex</dt><dd>${esc(s.gender || "—")}</dd><dt>Novice / Swimmer</dt><dd>${esc(s.level || "—")}</dd><dt>Mobile</dt><dd><a href="tel:${esc(s.phone)}">${esc(s.phone)}</a></dd><dt>Emergency</dt><dd>${esc(s.emergency)}</dd>
         <dt>Father / guardian</dt><dd>${esc(s.guardian || "—")}${s.guardianConsent ? " (accepted declaration)" : ""}</dd><dt>Mother</dt><dd>${esc(s.mother || "—")}</dd><dt>Blood group</dt><dd>${esc(s.blood || "—")}</dd><dt>Height / weight</dt><dd>${esc([s.height && s.height + " cm", s.weight && s.weight + " kg"].filter(Boolean).join(" / ") || "—")}</dd>
         <dt>Address</dt><dd>${esc([s.address, s.po && "P.O. " + s.po, s.ps && "P.S. " + s.ps, s.dist, s.pin].filter(Boolean).join(", ") || "—")}</dd><dt>Email</dt><dd>${esc(s.email || "—")}</dd>
@@ -1748,7 +1815,8 @@ async function tApplications(p) {
       <form class="approve-form" novalidate>
         <div class="form-grid">
           <div class="field"><label>Program</label><select name="program">${opts(PROGRAMS, s.program)}</select></div>
-          <div class="field"><label>Batch *</label><select name="batch">${opts(BATCHES, s.batch, "Choose batch")}</select></div>
+          <div class="field"><label>Package *</label><select name="pkg">${pkgOpts(A.fees, (s.status === "readmit" && s.readmitPackage) || s.package)}</select><small class="form-note" data-pkgfee></small></div>
+          <div class="field"><label>Batch *</label><select name="batch">${opts(pkgBatches(A.fees, (s.status === "readmit" && s.readmitPackage) || s.package), (s.status === "readmit" && s.readmitBatch) || s.batch, "Choose batch")}</select></div>
           <div class="field"><label>Valid till ${sessionOpen(A.session) ? `<span class="hint">(end of ${esc(A.session.name)})</span>` : ""}</label><input type="date" name="validTill" value="${sessionOpen(A.session) ? A.session.end : plusMonths(istDay(), A.portal.validityMonths)}"></div>
           ${adm.some((x) => x.status === "pending") ? `<div class="field check"><label><input type="checkbox" name="verifyFee" checked> Mark admission fee as received</label></div>` : ""}
         </div>
@@ -1758,11 +1826,14 @@ async function tApplications(p) {
   }).join("");
   $$(".app-card", p).forEach((card) => {
     const s = list.find((x) => x.id === card.dataset.id), f = $("form", card);
+    const syncPkg = () => wirePkgBatch(f.pkg, f.batch, $("[data-pkgfee]", f), A.fees, "Choose batch");
+    f.pkg.onchange = syncPkg; syncPkg();
     f.addEventListener("submit", async (ev) => {
       ev.preventDefault(); formError(f, "");
+      if (!f.pkg.value) return formError(f, "Choose the package (3 days, 5 days…).");
       if (!f.batch.value) return formError(f, "Choose the batch for this student.");
       try {
-        await busy(f.querySelector("[type=submit]"), "Approving…", () => approve(s, { program: f.program.value, batch: f.batch.value, validTill: f.validTill.value || (sessionOpen(A.session) ? A.session.end : plusMonths(istDay(), A.portal.validityMonths)) }, f.verifyFee && f.verifyFee.checked));
+        await busy(f.querySelector("[type=submit]"), "Approving…", () => approve(s, { program: f.program.value, pkg: f.pkg.value, batch: f.batch.value, validTill: f.validTill.value || (sessionOpen(A.session) ? A.session.end : plusMonths(istDay(), A.portal.validityMonths)) }, f.verifyFee && f.verifyFee.checked));
         toast(s.name + " approved."); tApplications(p);
       } catch (e) { formError(f, errText(e)); }
     });
@@ -1785,6 +1856,8 @@ async function verifyPayment(id) {
     const c = await tx.get(cRef), pd = await tx.get(pRef);
     if (!pd.exists()) return null;
     if (pd.data().status === "verified" && pd.data().billNo) return pd.data().billNo;
+    const chRef = pd.data().chargeId ? F.doc(db, "charges", pd.data().chargeId) : null, ch = chRef ? await tx.get(chRef) : null;
+    if (ch && ch.exists() && ch.data().status === "due") tx.update(chRef, { status: "paid", paymentId: id, paidAt: F.serverTimestamp() });
     const n = ((c.exists() && c.data().bill) || 0) + 1;
     tx.set(cRef, { bill: n }, { merge: true });
     addHistory(tx, "payments", id, pd.data(), { status: "verified", billNo: n }, "Payment verified, receipt issued");
@@ -1792,16 +1865,108 @@ async function verifyPayment(id) {
     return n;
   });
 }
+// ---------- office charges: dues raised by an admin (certificate, ID card re-issue, Annual Meet…) and payments received at the office
+async function chargesBlock(box, stl, reload) {
+  const dues = (await all("charges").catch(() => [])).filter((c) => c.status === "due").sort(byNewest("at"));
+  const act = stl.filter((x) => x.studentId && ["active", "inactive", "readmit"].includes(x.status)).sort((a, b) => String(a.name).localeCompare(b.name));
+  const batches = [...new Set(stl.filter((x) => x.status === "active" && x.batch).map((x) => x.batch))].sort();
+  const heads = HEADS.map((h, i) => `<div class="head-row"><label for="cg_h${i}">${esc(h)}</label><span class="rs"><i>₹</i><input id="cg_h${i}" data-head="${esc(h)}" type="number" min="0" step="1" inputmode="numeric" placeholder="0"></span></div>`).join("");
+  const itemsTxt = (it) => Object.entries(it || {}).map(([k, v]) => `${k} ${money(v)}`).join(" + ");
+  box.innerHTML = `<details class="form-card wide fold" id="chgFold"><summary class="fold-sum"><span class="fold-plus" aria-hidden="true">＋</span> Charge a student / record a payment at the office</summary>
+    <form id="chgForm" novalidate><p class="form-note">For certificate issue, ID card re-issue, experience certificate, Development Fund, Donation, Swimmer Development Fund, Annual Meet, Service Charge and other charges. A <b>due</b> appears in the student's portal with a Pay button; a payment <b>received now</b> gets the next bill number and receipt straight away.</p>
+      <div class="form-grid">
+        <div class="field"><label for="cg_who">Charge</label><select id="cg_who"><option value="one">One student</option><option value="all">All active students</option>${batches.map((b) => `<option value="batch:${esc(b)}">Active students of ${esc(b)}</option>`).join("")}</select></div>
+        <div class="field" id="cg_stuWrap"><label for="cg_stu">Student *</label><input id="cg_q" type="search" placeholder="Type name or Student ID" aria-label="Find student"><select id="cg_stu" size="1"><option value="">Choose student</option>${act.map((x) => `<option value="${x.id}">${esc(x.name)} (${esc(x.studentId)})</option>`).join("")}</select></div>
+        <div class="field full"><label for="cg_note">Note <span class="hint">(optional, shown to the student — e.g. Annual Meet 2026, duplicate ID card)</span></label><input id="cg_note" maxlength="120"></div>
+      </div>
+      <div class="heads"><p class="heads-title">Amounts</p>${heads}<div class="head-row total"><span>Total per student</span><b id="cg_total">₹0</b></div></div>
+      <fieldset class="field full method"><legend>What to do</legend>
+        <label><input type="radio" name="cg_mode" value="due" checked> Add as a due — the student pays from the Student portal</label>
+        <label id="cg_nowLbl"><input type="radio" name="cg_mode" value="now"> Received now at the office (issue the receipt)</label></fieldset>
+      <div class="form-grid" id="cg_nowBox" hidden>
+        <div class="field"><label for="cg_m">Paid by</label><select id="cg_m"><option value="cash">Cash</option><option value="upi">UPI</option></select></div>
+        <div class="field" id="cg_utrWrap" hidden><label for="cg_utr">12-digit UTR *</label><input id="cg_utr" inputmode="numeric" maxlength="14" autocomplete="off"></div>
+      </div>
+      <div class="cta-row"><button class="btn btn-coral" type="submit" id="cg_go">Add due</button></div></form></details>
+    <section class="form-card wide"><div class="sec-head"><h3>Dues not paid yet (${dues.length})</h3><input type="search" id="dueQ" placeholder="Search name or charge" aria-label="Search dues"></div>
+      <div id="dueList">${dues.length ? dues.map((c) => `<div class="mini-row" data-due="${esc(c.id)}"><span><b>${esc(c.name)}</b><small>${esc(c.studentId || "")} · ${esc(itemsTxt(c.items))}${c.note ? " · " + esc(c.note) : ""} · ${fmtDate(c.at)}</small></span>
+        <span class="row-actions"><b>${money(c.amount)}</b><button type="button" class="btn btn-solid btn-sm" data-dpaid>Received (cash)</button><button type="button" class="btn btn-outline btn-sm" data-dwa>WhatsApp</button><button type="button" class="btn-link danger-t" data-dwaive>Waive…</button></span></div>`).join("") : `<p class="empty">No dues waiting.</p>`}</div></section>`;
+  const f = $("#chgForm", box), mode = () => $("[name=cg_mode]:checked", f).value;
+  const items = () => { const o = {}; $$("[data-head]", f).forEach((i) => { const n = Math.round(+i.value || 0); if (n > 0) o[i.dataset.head] = n; }); return o; };
+  const total = () => Object.values(items()).reduce((a, b) => a + b, 0);
+  const sync = () => {
+    const one = $("#cg_who").value === "one";
+    $("#cg_stuWrap").hidden = !one; $("#cg_nowLbl").hidden = !one;
+    if (!one && mode() === "now") $("[name=cg_mode][value=due]", f).checked = true;
+    $("#cg_nowBox").hidden = mode() !== "now"; $("#cg_utrWrap").hidden = $("#cg_m").value !== "upi";
+    $("#cg_total").textContent = money(total());
+    $("#cg_go").textContent = mode() === "now" ? "Record payment and issue receipt" : one ? "Add due" : "Add due for each student";
+  };
+  f.addEventListener("input", sync); f.addEventListener("change", sync); sync();
+  $("#cg_q").oninput = () => { const q = $("#cg_q").value.trim().toLowerCase(); let first = null; $$("#cg_stu option", f).forEach((o) => { const ok = !o.value || !q || o.textContent.toLowerCase().includes(q); o.hidden = !ok; if (ok && o.value && !first) first = o; }); if (first && q) $("#cg_stu").value = first.value; };
+  const purposeOf = (it, note) => { const t = (note ? note + ": " : "") + Object.keys(it).join(" + "); return t.length <= 60 ? t : t.slice(0, 57) + "…"; };
+  f.addEventListener("submit", async (ev) => {
+    ev.preventDefault(); formError(f, "");
+    const it = items(), amount = total(), note = $("#cg_note").value.trim(), who = $("#cg_who").value;
+    if (!(amount >= 1 && amount <= 100000)) return formError(f, "Enter the amount next to at least one charge.");
+    const targets = who === "one" ? act.filter((x) => x.id === $("#cg_stu").value) : stl.filter((x) => x.status === "active" && x.studentId && (who === "all" || x.batch === who.slice(6)));
+    if (!targets.length) return formError(f, who === "one" ? "Choose the student." : "No active students in that group.");
+    try {
+      if (mode() === "now") {
+        const s0 = targets[0], m = $("#cg_m").value, utr = $("#cg_utr").value.replace(/\D/g, "");
+        if (m === "upi" && !/^\d{12}$/.test(utr)) return formError(f, "Enter the 12-digit UTR of the UPI payment.");
+        const ref = m === "upi" ? F.doc(db, "payments", "upi_" + utr) : F.doc(F.collection(db, "payments"));
+        const pay = { uid: s0.id, name: s0.name, studentId: s0.studentId || "", purpose: purposeOf(it, note), items: it, amount, method: m, status: "pending", recordedBy: (user.email || "").toLowerCase(), createdAt: F.serverTimestamp() };
+        if (m === "upi") pay.utr = utr;
+        const bill = await busy($("#cg_go"), "Saving…", async () => { await F.setDoc(ref, pay); return verifyPayment(ref.id); });
+        logAct("Recorded office payment", `${s0.name} (${s0.studentId})`, `${pay.purpose} · ${money(amount)} · Bill No. ${bill}`);
+        toast(`Payment recorded · Bill No. ${bill}.`);
+        A.payments = null; const x = Object.assign({ id: ref.id }, pay, { status: "verified", billNo: bill, verifiedAt: new Date(), createdAt: new Date(), verifierName: (A.staff && A.staff.name) || "" });
+        await receiptPdf(x, s0).catch(() => {});
+      } else {
+        await busy($("#cg_go"), "Adding…", async () => {
+          for (let i = 0; i < targets.length; i += 400) {
+            const b = F.writeBatch(db);
+            targets.slice(i, i + 400).forEach((x) => b.set(F.doc(F.collection(db, "charges")), { uid: x.id, name: x.name, studentId: x.studentId || "", items: it, amount, note, status: "due", by: (user.email || "").toLowerCase(), at: F.serverTimestamp() }));
+            await b.commit();
+          }
+        });
+        logAct("Added dues", who === "one" ? `${targets[0].name} (${targets[0].studentId})` : `${targets.length} students`, `${purposeOf(it, note)} · ${money(amount)} each`);
+        toast(targets.length === 1 ? "Due added. The student sees it in the portal." : `Due added for ${targets.length} students.`);
+      }
+      reload();
+    } catch (e) { formError(f, String(e.code || "").includes("permission-denied") && mode() === "now" ? "This UTR is already recorded, or you don't have permission." : errText(e)); }
+  });
+  $("#dueQ").oninput = () => { const q = $("#dueQ").value.trim().toLowerCase(); $$("[data-due]", box).forEach((r) => (r.hidden = !!q && !r.textContent.toLowerCase().includes(q))); };
+  $$("[data-due]", box).forEach((r) => {
+    const c = dues.find((x) => x.id === r.dataset.due), st = stl.find((x) => x.id === c.uid) || {};
+    $("[data-dwa]", r).onclick = () => { if (!st.phone) return toast("No phone number for this student.", "error"); window.open(waLink(st.phone, `Hello ${c.name}, a payment of Rs. ${c.amount} (${Object.keys(c.items || {}).join(", ")}${c.note ? " — " + c.note : ""}) is due at Dreamer Swimming Foundation. You can pay from the Student portal → Payments. Thank you!`), "_blank", "noopener"); };
+    $("[data-dpaid]", r).onclick = async (ev) => {
+      const b = ev.currentTarget; if (b.dataset.confirm !== "1") { b.dataset.confirm = "1"; b.textContent = `Confirm ${money(c.amount)} cash`; return; }
+      try {
+        const ref = F.doc(F.collection(db, "payments"));
+        const pay = { uid: c.uid, name: c.name, studentId: c.studentId || "", purpose: purposeOf(c.items, c.note), items: c.items, amount: c.amount, method: "cash", status: "pending", chargeId: c.id, recordedBy: (user.email || "").toLowerCase(), createdAt: F.serverTimestamp() };
+        const bill = await busy(b, "Saving…", async () => { await F.setDoc(ref, pay); return verifyPayment(ref.id); });
+        logAct("Recorded office payment", `${c.name} (${c.studentId})`, `${pay.purpose} · ${money(c.amount)} · Bill No. ${bill}`); toast(`Received · Bill No. ${bill}.`); A.payments = null; reload();
+      } catch (e) { toast(errText(e), "error"); }
+    };
+    $("[data-dwaive]", r).onclick = async (ev) => {
+      const b = ev.currentTarget; if (b.dataset.confirm !== "1") { b.dataset.confirm = "1"; b.textContent = "Tap again to waive"; return; }
+      try { await F.updateDoc(F.doc(db, "charges", c.id), { status: "waived", waivedBy: (user.email || "").toLowerCase(), waivedAt: F.serverTimestamp() }); logAct("Waived due", `${c.name} (${c.studentId})`, `${itemsTxt(c.items)}`); toast("Due waived."); reload(); }
+      catch (e) { toast(errText(e), "error"); }
+    };
+  });
+}
 async function verifyMany(ids) { for (const id of ids) { const n = await verifyPayment(id); logAct("Verified payment", id, n ? "Bill No. " + n : ""); } }
 
-async function approve(s, { program, batch, validTill }, verifyFee) {
+async function approve(s, { program, pkg, batch, validTill }, verifyFee) {
   const year = istDay().slice(0, 4);
   const sid = await F.runTransaction(db, async (tx) => {
     const cRef = F.doc(db, "meta", "counters"), c = await tx.get(cRef);
     let id = s.studentId;
     if (!id) { const n = ((c.exists() && c.data()["s" + year]) || 0) + 1; tx.set(cRef, { ["s" + year]: n }, { merge: true }); id = `DSF-${year}-${pad(n)}`; }
-    addHistory(tx, "students", s.id, s, { status: "active", studentId: id, program, batch, validTill }, s.status === "readmit" ? "Re-admission approved" : "Admission approved");
-    tx.update(F.doc(db, "students", s.id), { status: "active", studentId: id, program, batch, validTill, session: (A.session && A.session.id) || "", approvedAt: F.serverTimestamp(), approvedBy: user.email, updatedAt: F.serverTimestamp() });
+    addHistory(tx, "students", s.id, s, { status: "active", studentId: id, program, package: pkg || "", batch, validTill }, s.status === "readmit" ? "Re-admission approved" : "Admission approved");
+    tx.update(F.doc(db, "students", s.id), { status: "active", studentId: id, program, package: pkg || "", batch, validTill, session: (A.session && A.session.id) || "", approvedAt: F.serverTimestamp(), approvedBy: user.email, updatedAt: F.serverTimestamp() });
     tx.set(F.doc(db, "roster", s.id), { name: s.name, studentId: id, program, batch, status: "active" });
     return id;
   });
@@ -1811,7 +1976,7 @@ async function approve(s, { program, batch, validTill }, verifyFee) {
   }
   if (A.portal && A.portal.autoDeleteProof) await F.deleteDoc(F.doc(db, "proofs", s.id)).catch(() => {});
   A.students = null;
-  logAct(s.status === "readmit" ? "Approved re-admission" : "Approved admission", `${s.name} (${sid})`, `${program} · ${batch || "no batch"} · valid till ${validTill}`);
+  logAct(s.status === "readmit" ? "Approved re-admission" : "Approved admission", `${s.name} (${sid})`, `${program} · ${[pkg, batch || "no batch"].filter(Boolean).join(", ")} · valid till ${validTill}`);
   return sid;
 }
 
@@ -1839,11 +2004,16 @@ async function viewProof(s, after) {
 
 // ---------- payments
 async function tPayments(p) {
-  const [pay, fees] = await Promise.all([payments(true), getFees()]);
+  const [pay, fees, stl] = await Promise.all([payments(true), getFees(), students().catch(() => [])]);
+  A.fees = fees; syncBatches(fees);
+  const pkgByUid = Object.fromEntries(stl.map((x) => [x.id, x.status === "readmit" && x.readmitPackage ? x.readmitPackage : x.package]));
   pay.sort(byNewest("createdAt"));
   const pend = pay.filter((x) => x.status === "pending"), done = pay.filter((x) => x.status !== "pending").slice(0, 150);
   const utrCount = {}; pay.forEach((x) => { if (x.utr) utrCount[x.utr] = (utrCount[x.utr] || 0) + 1; });
-  const offFee = (x) => { const it = payItems(x); return (fees.admission && it["Admission Fees"] && +it["Admission Fees"] !== +fees.admission) ? ["Admission Fees", fees.admission] : (fees.monthly && it.Subscription && it.Subscription % fees.monthly) ? ["Subscription", fees.monthly] : null; };
+  const offFee = (x) => {
+    const it = payItems(x), adm = feeFor(fees, pkgByUid[x.uid], "admission"), mon = feeFor(fees, pkgByUid[x.uid], "monthly");
+    return (adm && it["Admission Fees"] && +it["Admission Fees"] !== +adm) ? ["Admission Fees", adm] : (mon && it.Subscription && it.Subscription % mon) ? ["Subscription", mon] : null;
+  };
   const row = (x, pending) => {
     const off = pending && offFee(x);
     const hd = pending ? "" : ` data-st="${esc(x.status)}" data-m="${esc(x.method || "")}" data-day="${istDay(toDate(x.verifiedAt) || toDate(x.createdAt) || new Date())}" data-heads="${esc(Object.keys(payItems(x)).join("|"))}" data-amt="${+x.amount || 0}"`;
@@ -1855,7 +2025,7 @@ async function tPayments(p) {
       ${safePhoto(x.shot) ? `<button type="button" class="shot-thumb" data-shot="${esc(x.id)}" aria-label="View payment screenshot"><img src="${safePhoto(x.shot)}" alt=""></button>` : ""}
       <span class="row-actions"><b>${money(x.amount)}</b> ${pending ? `<button type="button" class="btn btn-solid btn-sm" data-ok>Verify</button><button type="button" class="btn btn-outline btn-sm" data-no>Reject</button>` : badge(x.status) + (["verified", "void"].includes(x.status) ? ` <button type="button" class="btn btn-outline btn-sm" data-rc="${esc(x.id)}">Receipt</button>` : "") + (x.status === "verified" ? ` <button type="button" class="btn-link danger-t" data-void="${esc(x.id)}">Cancel…</button>` : "") + ` <button type="button" class="btn-link" data-ph="${esc(x.id)}">History</button>`}</span></div>`;
   };
-  p.innerHTML = `<section class="form-card wide"><div class="sec-head"><h3>Awaiting check (${pend.length})</h3><span class="toolbar"><input type="search" id="payQ" placeholder="Search name or UTR" aria-label="Search payments"></span></div>
+  p.innerHTML = `<div id="chgBox"></div><section class="form-card wide"><div class="sec-head"><h3>Awaiting check (${pend.length})</h3><span class="toolbar"><input type="search" id="payQ" placeholder="Search name or UTR" aria-label="Search payments"></span></div>
       ${pend.length ? `<details class="bank-match" open><summary>Match with your bank statement</summary>
         <p class="form-note">Paste UPI credit SMS messages or lines copied from your bank statement / UPI business app. Every 12-digit UTR in the text is matched to the payments below.</p>
         <textarea id="bankText" rows="4" placeholder="e.g. Rs 1500 credited to A/c XX1234 by UPI Ref 431234567890 …"></textarea>
@@ -1937,6 +2107,7 @@ async function tPayments(p) {
     $$("[data-range]", p).forEach((x) => x.classList.toggle("on", x === c)); drawHist();
   }));
   drawHist();
+  chargesBlock($("#chgBox"), stl, () => tPayments(p)).catch((e) => ($("#chgBox").innerHTML = `<p class="callout bad">${esc(errText(e))}</p>`));
   $("#payCsv").onclick = () => csv("payments.csv", [["Date", "Bill No.", "Student ID", "Name"].concat(HEADS, ["Total", "Method", "UTR", "Status", "Verified by"])].concat(pend.concat(histShown()).map((x) => { const it = payItems(x); return [fmtDate(x.createdAt), x.billNo || "", x.studentId, x.name].concat(HEADS.map((h) => it[h] || ""), [x.amount, x.method, x.utr || "", x.status, x.verifiedBy || ""]); })));
 }
 function csv(name, rows) {
@@ -1994,7 +2165,7 @@ async function openStudent(id) {
   const dlg = modal(`<div class="app-head">${safePhoto(s.photo) ? `<img src="${safePhoto(s.photo)}" alt="" class="avatar-lg">` : ""}<div><h3>${esc(s.name)}</h3><p>${esc(s.studentId || "No ID yet")} ${badge(s.status)}</p></div></div>
     ${s.deleteRequested ? `<p class="callout warn">Asked for data deletion on ${fmtDate(s.deleteRequestedAt)}.</p>` : ""}
     <dl class="info-grid"><dt>Born</dt><dd>${fmtDate(s.dob)} (age ${ageOn(s.dob)})</dd><dt>Phone</dt><dd><a href="tel:${esc(s.phone)}">${esc(s.phone)}</a></dd><dt>Emergency</dt><dd>${esc(s.emergency)}</dd><dt>Guardian</dt><dd>${esc(s.guardian || "—")}</dd>
-      <dt>Blood</dt><dd>${esc(s.blood || "—")}</dd><dt>Address</dt><dd>${esc(s.address || "—")}</dd><dt>Attendance</dt><dd>${att.length} days total</dd>
+      <dt>Package</dt><dd>${esc([s.package, s.batch].filter(Boolean).join(" · ") || "—")}</dd><dt>Blood</dt><dd>${esc(s.blood || "—")}</dd><dt>Address</dt><dd>${esc(s.address || "—")}</dd><dt>Attendance</dt><dd>${att.length} days total</dd>
       <dt>Payments</dt><dd>${pay.length ? pay.map((x) => `${esc(x.purpose)}: ${money(x.amount)} ${badge(x.status)}${x.billNo ? ` · Bill ${esc(x.billNo)}` : ""}`).join("<br>") : "None"}</dd><dt>Age proof</dt><dd>${s.proofType ? `${esc(s.proofType)} <button type="button" class="btn-link" id="msProof">View</button>` : "—"}</dd><dt>Certificates</dt><dd>${certs.length ? certs.map((c) => `${esc(c.title)} (${esc(c.id)})`).join("<br>") : "None"}</dd><dt>Email</dt><dd>${esc(s.email || "—")}</dd></dl>
     <div class="cta-row"><button type="button" class="btn btn-outline btn-sm" id="msForm">Admission form (PDF)</button><button type="button" class="btn btn-outline btn-sm" id="msHist">Change history</button>${s.status === "inactive" && s.studentId && sessionOpen(A.session) ? `<button type="button" class="btn btn-coral btn-sm" id="msRenew">Renew for ${esc(A.session.name)}</button>` : ""}${s.phone ? `<a class="btn btn-outline btn-sm" target="_blank" rel="noopener" href="${waLink(s.phone, `Hello ${s.name}, `)}">WhatsApp</a>` : ""}</div>
     ${att.length ? `<h4 class="mini-h">Recent attendance</h4>${attTable(att.slice().sort((a, b) => b.day.localeCompare(a.day)).slice(0, 10), true)}` : ""}
@@ -2009,7 +2180,8 @@ async function openStudent(id) {
       <div class="field"><label>Blood group</label><select name="blood">${opts(BLOOD, s.blood, "Select")}</select></div>
       <div class="field full"><label>Address</label><textarea name="address" rows="2" maxlength="300">${esc(s.address || "")}</textarea></div>
       <div class="field"><label>Program</label><select name="program">${opts(PROGRAMS, s.program)}</select></div>
-      <div class="field"><label>Batch</label><select name="batch">${opts(BATCHES, s.batch, "No batch")}</select></div>
+      <div class="field"><label>Package</label><select name="pkg">${pkgOpts(A.fees, s.package)}</select></div>
+      <div class="field"><label>Batch</label><select name="batch">${opts(pkgBatches(A.fees, s.package), s.batch, "No batch")}</select></div>
       ${s.studentId ? `<div class="field"><label>Valid till</label><input type="date" name="validTill" value="${esc(s.validTill || "")}"></div>
       <div class="field"><label>Status</label><select name="status"><option value="active"${s.status === "active" ? " selected" : ""}>Active</option><option value="inactive"${s.status === "inactive" ? " selected" : ""}>Inactive</option></select></div>` : ""}
       <div class="field full"><label>Photo</label><div class="photo-row"><img class="photo-prev" id="e_prev" alt="" ${safePhoto(s.photo) ? `src="${safePhoto(s.photo)}"` : "hidden"}><input type="file" accept="image/*" id="e_photo"></div></div>
@@ -2019,11 +2191,12 @@ async function openStudent(id) {
   $("#msHist", dlg).onclick = () => showHistory("students", s.id, `${s.name} (${s.studentId || "applicant"})`);
   if ($("#msRenew", dlg)) $("#msRenew", dlg).onclick = (ev) => busy(ev.currentTarget, "Renewing…", () => renewStudents([s])).then(() => { toast("Renewed."); dlg.close(); showTab(A.tab); }).catch((e) => toast(errText(e), "error"));
   const f = $("#editStu", dlg); let photo = safePhoto(s.photo);
+  f.pkg.onchange = () => wirePkgBatch(f.pkg, f.batch, null, A.fees, "No batch");
   $("#e_photo", dlg).onchange = async (e) => { try { photo = await compressPhoto(e.target.files[0]); $("#e_prev", dlg).src = photo; $("#e_prev", dlg).hidden = false; } catch (err) { e.target.value = ""; formError(f, err.message); } };
   f.addEventListener("submit", async (ev) => {
     ev.preventDefault(); formError(f, "");
     const d = { name: f.name.value.trim(), dob: f.dob.value, gender: f.gender.value, phone: normPhone(f.phone.value), emergency: normPhone(f.emergency.value),
-      guardian: f.guardian.value.trim(), blood: f.blood.value, address: f.address.value.trim(), program: f.program.value, batch: f.batch.value, photo };
+      guardian: f.guardian.value.trim(), blood: f.blood.value, address: f.address.value.trim(), program: f.program.value, package: f.pkg.value, batch: f.batch.value, photo };
     if (s.studentId) { d.validTill = f.validTill.value; d.status = f.status.value; }
     if (d.name.length < 2) return formError(f, "Enter the student's name.");
     if (!d.dob || ageOn(d.dob) < 3) return formError(f, "Check the date of birth.");
@@ -2285,34 +2458,311 @@ async function tTrainers(p) {
       <div class="field"><label for="t_phone">Phone</label><input id="t_phone" type="tel" inputmode="numeric" maxlength="14"></div>
       <div class="field"><label for="t_spec">Speciality</label><input id="t_spec" maxlength="60" placeholder="e.g. Beginners, Competitive, Lifeguard"></div>
       <div class="field"><label for="t_role">Role</label><select id="t_role"><option value="trainer">Trainer</option><option value="admin">Administrator</option></select></div>
+      ${staffProfileFields({}, {}, "t")}
     </div><div class="cta-row"><button class="btn btn-coral" type="submit">Add staff member</button></div></form></details>
-    <section class="form-card wide"><h3>Staff (${list.length})</h3><p class="form-note">${plural(list.filter((t) => t.active).length, "active member")} · ${plural(list.filter((t) => t.role === "admin").length, "administrator")}. To change someone's Gmail address, add them again with the new address and remove the old entry.</p>${list.map((t, i) => `<div class="mini-row" data-id="${esc(t.id)}"><span><span class="sl">${i + 1}</span><b>${esc(t.name)}</b> ${badge(t.active ? "active" : "inactive")} <small>${esc(t.id)}${t.phone ? " · " + esc(t.phone) : ""}${t.speciality ? " · " + esc(t.speciality) : ""}</small></span>
+    <section class="form-card wide"><h3>Staff (${list.length})</h3><p class="form-note">${plural(list.filter((t) => t.active).length, "active member")} · ${plural(list.filter((t) => t.role === "admin").length, "administrator")}. To change someone's Gmail address, add them again with the new address and remove the old entry.</p>${list.map((t, i) => `<div class="mini-row staff-row" data-id="${esc(t.id)}"><span><span class="sl">${i + 1}</span>${safePhoto(t.photo) ? `<img src="${safePhoto(t.photo)}" alt="" class="avatar">` : ""}<b>${esc(t.name)}</b> ${badge(t.active ? "active" : "inactive")} <small>${[t.staffNo, t.designation, t.id, t.phone, t.speciality, t.joinDate && "joined " + fmtDate(t.joinDate)].filter(Boolean).map(esc).join(" · ")}</small></span>
       <span class="row-actions"><select data-role aria-label="Role"${t.id === user.email.toLowerCase() ? " disabled" : ""}><option value="trainer"${t.role === "trainer" ? " selected" : ""}>Trainer</option><option value="admin"${t.role === "admin" ? " selected" : ""}>Administrator</option></select>
-      <button type="button" class="btn btn-outline btn-sm" data-edit>Edit</button>${t.id === user.email.toLowerCase() ? `<small>You</small>` : `<button type="button" class="btn btn-outline btn-sm" data-act>${t.active ? "Deactivate" : "Activate"}</button><button type="button" class="btn btn-outline btn-sm danger" data-del>Remove</button>`}</span></div>`).join("")}</section>`;
+      <button type="button" class="btn btn-solid btn-sm" data-prof>Profile &amp; letters</button>${t.id === user.email.toLowerCase() ? `<small>You</small>` : `<button type="button" class="btn btn-outline btn-sm" data-act>${t.active ? "Deactivate" : "Activate"}</button><button type="button" class="btn btn-outline btn-sm danger" data-del>Remove</button>`}</span></div>`).join("")}</section>`;
+  const addFiles = wireStaffFiles("t", $("#staffForm"));
   $("#staffForm").addEventListener("submit", async (ev) => {
     ev.preventDefault(); const f = ev.target; formError(f, "");
-    const email = $("#t_email").value.trim().toLowerCase(), name = $("#t_name").value.trim();
+    const email = $("#t_email").value.trim().toLowerCase(), name = $("#t_name").value.trim(), phone = normPhone($("#t_phone").value);
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return formError(f, "Enter a valid Google email address.");
+    if (list.some((x) => x.id === email)) return formError(f, "This Gmail address is already on the staff list. Use Profile to change their details.");
     if (name.length < 2) return formError(f, "Enter the staff member's name.");
+    if (phone && !/^[6-9]\d{9}$/.test(phone)) return formError(f, "Enter a valid 10-digit phone number, or leave it blank.");
+    const pr = readStaffProfile("t", f); if (!pr) return;
     try {
-      logAct("Added staff", email, $("#t_role").value);
-      await busy(f.querySelector("[type=submit]"), "Adding…", () => F.setDoc(F.doc(db, "staff", email), { name, phone: normPhone($("#t_phone").value), speciality: $("#t_spec").value.trim(), role: $("#t_role").value, active: true, createdAt: F.serverTimestamp() }));
-      toast(name + " added."); tTrainers(p);
+      await busy(f.querySelector("[type=submit]"), "Adding…", async () => {
+        const staffNo = await nextStaffNo();
+        const pub = Object.assign({ name, phone, speciality: $("#t_spec").value.trim(), role: $("#t_role").value, active: true, email, staffNo, createdAt: F.serverTimestamp() }, pr.pub);
+        if (addFiles.photo) pub.photo = addFiles.photo;
+        await F.setDoc(F.doc(db, "staff", email), pub);
+        await F.setDoc(F.doc(db, "staff_private", email), Object.assign({ updatedAt: F.serverTimestamp() }, pr.priv));
+        if (addFiles.cv) await F.setDoc(F.doc(db, "staff_cv", email), Object.assign({ at: F.serverTimestamp(), by: (user.email || "").toLowerCase() }, addFiles.cv));
+      });
+      logAct("Added staff", email, `${$("#t_role").value}${pr.pub.designation ? " · " + pr.pub.designation : ""}${addFiles.cv ? " · CV uploaded" : ""}`);
+      toast(name + " added. Open Profile to make the joining letter."); tTrainers(p);
     } catch (e) { formError(f, errText(e)); }
   });
   $$("[data-id]", p).forEach((row) => {
     const id = row.dataset.id, t = list.find((x) => x.id === id);
     const upd = async (data, msg) => { try { await F.updateDoc(F.doc(db, "staff", id), data); logAct("Changed staff", id, msg); toast(msg); tTrainers(p); } catch (e) { toast(errText(e), "error"); } };
     const r = $("[data-role]", row); if (r) r.onchange = () => upd({ role: r.value }, "Role updated.");
-    $("[data-edit]", row).onclick = () => editStaff(t, t.id === user.email.toLowerCase(), () => (t.id === user.email.toLowerCase() ? staffPortal() : tTrainers(p)));
+    $("[data-prof]", row).onclick = () => openStaff(t, () => (t.id === user.email.toLowerCase() ? staffPortal() : tTrainers(p)));
     const a = $("[data-act]", row); if (a) a.onclick = () => upd({ active: !t.active }, t.active ? "Deactivated." : "Activated.");
     const d = $("[data-del]", row); if (d) d.onclick = async () => {
       if (d.dataset.confirm !== "1") { d.dataset.confirm = "1"; d.textContent = "Tap to confirm"; return; }
-      try { await F.deleteDoc(F.doc(db, "staff", id)); logAct("Removed staff", id); toast("Removed."); tTrainers(p); } catch (e) { toast(errText(e), "error"); }
+      try { await F.deleteDoc(F.doc(db, "staff", id)); await Promise.all(["staff_private", "staff_cv"].map((c) => F.deleteDoc(F.doc(db, c, id)).catch(() => {}))); logAct("Removed staff", id); toast("Removed."); tTrainers(p); } catch (e) { toast(errText(e), "error"); }
     };
   });
 }
 
+
+// ---------- staff profile, CV and HR letters (admins)
+const DESIGNATIONS = ["Head Coach", "Swimming Trainer", "Assistant Trainer", "Lifeguard", "First Aid Instructor", "Office Assistant", "Accountant", "Administrator"];
+const LETTERS = {
+  joining: { label: "Joining letter", title: "APPOINTMENT / JOINING LETTER" },
+  experience: { label: "Experience certificate", title: "EXPERIENCE CERTIFICATE" },
+  relieving: { label: "Relieving letter", title: "RELIEVING LETTER" },
+};
+// public part (staff/{gmail}: every staff member can read it) and private part (staff_private/{gmail}: admins and the person only)
+function staffProfileFields(pub, priv, x) {
+  const des = pub.designation || "";
+  return `<div class="field"><label for="${x}_des">Designation</label><input id="${x}_des" list="${x}_desList" maxlength="60" value="${esc(des)}" placeholder="e.g. Swimming Trainer"><datalist id="${x}_desList">${DESIGNATIONS.map((d) => `<option value="${esc(d)}">`).join("")}</datalist></div>
+    <div class="field"><label for="${x}_join">Date of joining</label><input id="${x}_join" type="date" value="${esc(pub.joinDate || "")}"></div>
+    <div class="field"><label for="${x}_dob">Date of birth</label><input id="${x}_dob" type="date" max="${istDay()}" value="${esc(priv.dob || "")}"></div>
+    <div class="field"><label for="${x}_grd">Father's / husband's name</label><input id="${x}_grd" maxlength="80" value="${esc(priv.guardian || "")}"></div>
+    <div class="field"><label for="${x}_qual">Qualification / certificates</label><input id="${x}_qual" maxlength="150" value="${esc(priv.qualification || "")}" placeholder="e.g. NIS swimming coach, lifeguard certificate"></div>
+    <div class="field"><label for="${x}_exp">Experience</label><input id="${x}_exp" maxlength="150" value="${esc(priv.experience || "")}" placeholder="e.g. 4 years at a district club"></div>
+    <div class="field"><label for="${x}_sal">Monthly salary (₹)</label><input id="${x}_sal" type="number" min="0" step="1" value="${esc(priv.salary || "")}"></div>
+    <div class="field"><label for="${x}_blood">Blood group</label><select id="${x}_blood">${opts(BLOOD, priv.blood, "Select")}</select></div>
+    <div class="field full"><label for="${x}_addr">Address</label><textarea id="${x}_addr" rows="2" maxlength="300">${esc(priv.address || "")}</textarea></div>
+    <div class="field full photo-field"><label for="${x}_photo">Profile photo</label><div class="photo-row"><img id="${x}_prev" class="photo-prev" alt="" ${safePhoto(pub.photo) ? `src="${safePhoto(pub.photo)}"` : "hidden"}><input id="${x}_photo" type="file" accept="image/*"></div></div>
+    <div class="field full"><label for="${x}_cv">CV / resume <span class="hint">(PDF up to 700 KB, or a photo)</span></label><input id="${x}_cv" type="file" accept="application/pdf,image/*"><p class="form-note" id="${x}_cvNote"></p></div>`;
+}
+function wireStaffFiles(x, form) {
+  const out = { photo: "", cv: null };
+  $("#" + x + "_photo", form).onchange = async (e) => { formError(form, ""); try { out.photo = await compressPhoto(e.target.files[0]); $("#" + x + "_prev", form).src = out.photo; $("#" + x + "_prev", form).hidden = false; } catch (err) { e.target.value = ""; formError(form, err.message); } };
+  $("#" + x + "_cv", form).onchange = async (e) => {
+    formError(form, ""); const f = e.target.files[0];
+    try { out.cv = await readProof(f, "The CV"); $("#" + x + "_cvNote", form).textContent = out.cv ? `${out.cv.mime === "application/pdf" ? "PDF" : "Photo"} ready · ${Math.round(f.size / 1024)} KB` : ""; }
+    catch (err) { e.target.value = ""; out.cv = null; formError(form, err.message); }
+  };
+  return out;
+}
+function readStaffProfile(x, form) {
+  const g = (k) => $("#" + x + "_" + k, form).value.trim();
+  const sal = g("sal") === "" ? null : Math.round(+g("sal"));
+  if (sal != null && !(sal >= 0 && sal <= 1000000)) { formError(form, "Check the monthly salary."); return null; }
+  if (g("dob") && ageOn(g("dob")) < 16) { formError(form, "Check the date of birth (staff must be 16 or older)."); return null; }
+  return { pub: { designation: g("des"), joinDate: g("join") }, priv: { dob: g("dob"), guardian: g("grd"), qualification: g("qual"), experience: g("exp"), salary: sal, blood: g("blood"), address: g("addr") } };
+}
+async function nextStaffNo() {
+  return F.runTransaction(db, async (tx) => {
+    const cRef = F.doc(db, "meta", "counters"), c = await tx.get(cRef), n = ((c.exists() && c.data().st) || 0) + 1;
+    tx.set(cRef, { st: n }, { merge: true }); return `DSF-ST-${pad(n, 3)}`;
+  });
+}
+async function nextLetterRef() {
+  const y = istDay().slice(0, 4);
+  return F.runTransaction(db, async (tx) => {
+    const cRef = F.doc(db, "meta", "counters"), c = await tx.get(cRef), n = ((c.exists() && c.data()["l" + y]) || 0) + 1;
+    tx.set(cRef, { ["l" + y]: n }, { merge: true }); return `DSF/HR/${y}/${pad(n, 3)}`;
+  });
+}
+function docBlob(d) { const b = atob(d.data.split(",")[1]); const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return new Blob([u], { type: d.mime }); }
+
+async function openStaff(t, after) {
+  const self = t.id === user.email.toLowerCase();
+  const [privS, cvS, letS] = await Promise.all([
+    F.getDoc(F.doc(db, "staff_private", t.id)).catch(() => null),
+    F.getDoc(F.doc(db, "staff_cv", t.id)).catch(() => null),
+    F.getDocs(F.query(F.collection(db, "staff_letters"), F.where("mail", "==", t.id))).catch(() => null)]);
+  const priv = privS && privS.exists() ? privS.data() : {}, cv = cvS && cvS.exists() ? cvS.data() : null;
+  const letters = letS ? letS.docs.map((d) => Object.assign({ id: d.id }, d.data())).sort(byNewest("at")) : [];
+  const row = (k, v) => `<dt>${k}</dt><dd>${esc(v || "—")}</dd>`;
+  const dlg = modal(`<div class="app-head">${safePhoto(t.photo) ? `<img src="${safePhoto(t.photo)}" alt="" class="avatar-lg">` : ""}<div><h3>${esc(t.name)}</h3><p>${esc([t.staffNo, t.designation || (t.role === "admin" ? "Administrator" : "Trainer")].filter(Boolean).join(" · "))} ${badge(t.active ? "active" : "inactive")}</p><p class="form-note">${esc(t.id)}</p></div></div>
+    <dl class="info-grid">${row("Phone", t.phone)}${row("Speciality", t.speciality)}${row("Joined", t.joinDate && fmtDate(t.joinDate))}${row("Born", priv.dob && `${fmtDate(priv.dob)} (age ${ageOn(priv.dob)})`)}${row("Father / husband", priv.guardian)}${row("Qualification", priv.qualification)}${row("Experience", priv.experience)}${row("Salary", priv.salary ? money(priv.salary) + " a month" : "")}${row("Blood group", priv.blood)}${row("Address", priv.address)}
+      <dt>CV</dt><dd>${cv ? `${cv.mime === "application/pdf" ? `<span class="pdf-chip">PDF</span>` : "Photo"} ${esc(cv.name || "")} · ${fmtDate(cv.at)} <button type="button" class="btn-link" id="cvOpen">Open</button> <button type="button" class="btn-link" id="cvDl">Download</button>` : "Not uploaded"}</dd></dl>
+    <h4 class="mini-h">Letters &amp; ID card</h4>
+    <div class="cta-row">${Object.entries(LETTERS).map(([k, v]) => `<button type="button" class="btn btn-outline btn-sm" data-letter="${k}">${v.label}</button>`).join("")}<button type="button" class="btn btn-outline btn-sm" id="stCard">Staff ID card</button></div>
+    ${letters.length ? `<div class="mini-list">${letters.map((l, i) => `<div class="mini-row"><span><b>${esc((LETTERS[l.kind] || {}).label || l.kind)}</b><small>${esc(l.ref)} · ${fmtDate(l.date)} · by ${esc(l.by)}</small></span><button type="button" class="btn btn-outline btn-sm" data-relet="${i}">Download</button></div>`).join("")}</div>` : `<p class="form-note">No letters issued yet. Each letter gets a reference number (DSF/HR/year/no.) and is listed here.</p>`}
+    <form id="stFull" class="form-grid" novalidate><h4 class="full mini-h">Edit profile</h4>
+      <div class="field"><label for="sf_name">Name *</label><input id="sf_name" maxlength="60" value="${esc(t.name || "")}"></div>
+      <div class="field"><label for="sf_phone">Phone</label><input id="sf_phone" type="tel" inputmode="numeric" maxlength="14" value="${esc(t.phone || "")}"></div>
+      <div class="field"><label for="sf_spec">Speciality</label><input id="sf_spec" maxlength="60" value="${esc(t.speciality || "")}"></div>
+      ${self ? "" : `<div class="field"><label for="sf_role">Role</label><select id="sf_role"><option value="trainer"${t.role === "trainer" ? " selected" : ""}>Trainer</option><option value="admin"${t.role === "admin" ? " selected" : ""}>Administrator</option></select></div>
+      <div class="field"><label for="sf_active">Status</label><select id="sf_active"><option value="1"${t.active ? " selected" : ""}>Active</option><option value="0"${t.active ? "" : " selected"}>Inactive</option></select></div>`}
+      ${staffProfileFields(t, priv, "sf")}
+      <div class="cta-row full"><button class="btn btn-coral" type="submit">Save profile</button></div></form>`);
+  const blob = () => docBlob(cv);
+  if ($("#cvOpen", dlg)) $("#cvOpen", dlg).onclick = () => { const u = URL.createObjectURL(blob()); window.open(u, "_blank", "noopener"); setTimeout(() => URL.revokeObjectURL(u), 60000); };
+  if ($("#cvDl", dlg)) $("#cvDl", dlg).onclick = () => download(`cv-${t.staffNo || t.name}.${cv.mime === "application/pdf" ? "pdf" : "jpg"}`, blob());
+  const files = wireStaffFiles("sf", $("#stFull", dlg));
+  $("#stCard", dlg).onclick = (ev) => busy(ev.currentTarget, "…", async () => {
+    if (!t.staffNo) { t.staffNo = await nextStaffNo(); await F.updateDoc(F.doc(db, "staff", t.id), { staffNo: t.staffNo }); }
+    const cvs = document.createElement("canvas"); cvs.width = 1012; cvs.height = 638;
+    drawStaffCard(cvs, t, priv, await loadImage("assets/dsf-logo.png").catch(() => null), safePhoto(t.photo) ? await loadImage(t.photo).catch(() => null) : null);
+    await new Promise((ok) => cvs.toBlob((b) => { download(`${t.staffNo}-id-card.png`, b); ok(); }, "image/png"));
+    logAct("Made staff ID card", `${t.name} (${t.staffNo})`);
+  }).catch((e) => toast(errText(e), "error"));
+  $$("[data-relet]", dlg).forEach((b) => (b.onclick = () => busy(b, "…", () => letterPdf(letters[+b.dataset.relet], t, priv)).catch((e) => toast(errText(e), "error"))));
+  $$("[data-letter]", dlg).forEach((b) => (b.onclick = () => letterDialog(b.dataset.letter, t, priv, () => { dlg.close(); openStaff(t, after); })));
+  const f = $("#stFull", dlg);
+  f.addEventListener("submit", async (ev) => {
+    ev.preventDefault(); formError(f, "");
+    const d = { name: $("#sf_name", dlg).value.trim(), phone: normPhone($("#sf_phone", dlg).value), speciality: $("#sf_spec", dlg).value.trim() };
+    if (d.name.length < 2) return formError(f, "Enter a name.");
+    if (d.phone && !/^[6-9]\d{9}$/.test(d.phone)) return formError(f, "Enter a valid 10-digit phone number, or leave it blank.");
+    if (!self) { d.role = $("#sf_role", dlg).value; d.active = $("#sf_active", dlg).value === "1"; }
+    const pr = readStaffProfile("sf", f); if (!pr) return;
+    Object.assign(d, pr.pub); if (files.photo) d.photo = files.photo;
+    try {
+      await busy(f.querySelector("[type=submit]"), "Saving…", async () => {
+        await F.updateDoc(F.doc(db, "staff", t.id), d);
+        await F.setDoc(F.doc(db, "staff_private", t.id), Object.assign({ updatedAt: F.serverTimestamp() }, pr.priv));
+        if (files.cv) await F.setDoc(F.doc(db, "staff_cv", t.id), Object.assign({ at: F.serverTimestamp(), by: (user.email || "").toLowerCase() }, files.cv));
+      });
+      logAct("Changed staff", t.id, `profile${files.cv ? ", new CV" : ""}${files.photo ? ", new photo" : ""}`);
+      dlg.close(); toast("Profile saved."); if (self) Object.assign(A.staff, d); after();
+    } catch (e) { formError(f, errText(e)); }
+  });
+}
+
+// ask for the few details a letter needs, prefilled from the profile, then save it with a reference number and download it
+function letterDialog(kind, t, priv, after) {
+  const L = LETTERS[kind], des = t.designation || (t.role === "admin" ? "Administrator" : "Swimming Trainer");
+  const body = {
+    joining: `<div class="field"><label for="lt_des">Designation *</label><input id="lt_des" maxlength="60" value="${esc(des)}"></div>
+      <div class="field"><label for="lt_join">Date of joining *</label><input id="lt_join" type="date" value="${esc(t.joinDate || istDay())}"></div>
+      <div class="field"><label for="lt_sal">Monthly salary (₹)</label><input id="lt_sal" type="number" min="0" value="${esc(priv.salary || "")}"><p class="form-note">Leave blank to leave it out of the letter.</p></div>
+      <div class="field"><label for="lt_prob">Probation (months)</label><input id="lt_prob" type="number" min="0" max="12" value="3"></div>
+      <div class="field"><label for="lt_notice">Notice period (days)</label><input id="lt_notice" type="number" min="0" max="90" value="30"></div>
+      <div class="field full"><label for="lt_duty">Duty / batch timings</label><input id="lt_duty" maxlength="160" value="Morning and evening batches as assigned by the Director"></div>
+      <div class="field full"><label for="lt_extra">Other terms <span class="hint">(one per line, optional)</span></label><textarea id="lt_extra" rows="3" maxlength="800"></textarea></div>`,
+    experience: `<div class="field"><label for="lt_des">Designation *</label><input id="lt_des" maxlength="60" value="${esc(des)}"></div>
+      <div class="field"><label for="lt_join">Worked from *</label><input id="lt_join" type="date" value="${esc(t.joinDate || "")}"></div>
+      <div class="field"><label for="lt_to">Worked till</label><input id="lt_to" type="date" value=""><p class="form-note">Leave blank if still working here.</p></div>
+      <div class="field"><label for="lt_conduct">Conduct</label><select id="lt_conduct">${opts(["excellent", "very good", "good", "satisfactory"], "very good")}</select></div>
+      <div class="field full"><label for="lt_duty">Main duties</label><input id="lt_duty" maxlength="160" value="${esc(t.speciality ? "training swimmers (" + t.speciality + ") and pool safety" : "training swimmers and pool safety")}"></div>`,
+    relieving: `<div class="field"><label for="lt_des">Designation *</label><input id="lt_des" maxlength="60" value="${esc(des)}"></div>
+      <div class="field"><label for="lt_join">Date of joining</label><input id="lt_join" type="date" value="${esc(t.joinDate || "")}"></div>
+      <div class="field"><label for="lt_to">Last working day *</label><input id="lt_to" type="date" value="${istDay()}"></div>
+      <div class="field"><label for="lt_resign">Resignation dated</label><input id="lt_resign" type="date"></div>`,
+  }[kind];
+  const dlg = modal(`<h3>${esc(L.label)}</h3><p class="form-note">${esc(t.name)} · ${esc(t.id)}</p><form id="ltForm" class="form-grid" novalidate>${body}
+    <div class="cta-row full"><button class="btn btn-coral" type="submit">Issue and download PDF</button></div></form>`);
+  const f = $("#ltForm", dlg);
+  f.addEventListener("submit", async (ev) => {
+    ev.preventDefault(); formError(f, "");
+    const g = (id) => { const el = $("#" + id, dlg); return el ? el.value.trim() : ""; };
+    const data = { designation: g("lt_des"), join: g("lt_join"), to: g("lt_to"), salary: g("lt_sal"), probation: g("lt_prob"), notice: g("lt_notice"), duty: g("lt_duty"), extra: g("lt_extra"), conduct: g("lt_conduct"), resign: g("lt_resign") };
+    Object.keys(data).forEach((k) => { if (!data[k]) delete data[k]; });
+    if (!data.designation) return formError(f, "Enter the designation.");
+    if (kind !== "relieving" && !data.join) return formError(f, "Enter the date of joining.");
+    if (kind === "relieving" && !data.to) return formError(f, "Enter the last working day.");
+    if (data.join && data.to && data.to < data.join) return formError(f, "The end date is before the joining date.");
+    try {
+      const rec = await busy(f.querySelector("[type=submit]"), "Issuing…", async () => {
+        const ref = await nextLetterRef();
+        const r = { mail: t.id, name: t.name, kind, ref, date: istDay(), data, by: (user.email || "").toLowerCase(), at: F.serverTimestamp() };
+        await F.addDoc(F.collection(db, "staff_letters"), r);
+        if (kind === "joining" && data.join && data.join !== t.joinDate) await F.updateDoc(F.doc(db, "staff", t.id), { joinDate: data.join, designation: data.designation }).then(() => Object.assign(t, { joinDate: data.join, designation: data.designation })).catch(() => {});
+        return r;
+      });
+      await letterPdf(rec, t, priv);
+      logAct("Issued staff letter", `${t.name} · ${L.label}`, rec.ref); toast(`${L.label} ${rec.ref} issued.`); dlg.close(); after();
+    } catch (e) { formError(f, errText(e)); }
+  });
+}
+
+async function letterPdf(rec, t, priv) {
+  const J = await pdfKit(), doc = new J({ unit: "pt", format: "a4" }), K = [25, 25, 25], INK = [16, 42, 120];
+  const L = 56, R = 539, Wd = R - L, d = rec.data || {}, name = pdfTxt(rec.name || t.name).toUpperCase();
+  // letterhead, as on the admission form
+  await pdfLogo(doc, L, 40, 74, 45);
+  doc.setTextColor(...K); pdfTitle(doc, L + 88, R, 62);
+  doc.setFont("helvetica", "bold"); doc.setFontSize(8); doc.text(ORG.aff, (L + 88 + R) / 2, 76, { align: "center" });
+  doc.setFont("helvetica", "normal"); doc.setFontSize(8.6); doc.text(`${ORG.addr1}, ${ORG.addr2}`, 297, 100, { align: "center" });
+  doc.setFont("helvetica", "bold"); doc.setFontSize(8.2); doc.text(ORG.cin, 297, 112, { align: "center" });
+  doc.setFont("helvetica", "normal"); doc.setFontSize(7.8); doc.text(ORG.contact + "   |   Phone: +91 87772 92030", 297, 123, { align: "center" });
+  doc.setDrawColor(...INK); doc.setLineWidth(1.6); doc.line(L, 132, R, 132); doc.setLineWidth(0.5); doc.line(L, 135, R, 135);
+  doc.setFont("helvetica", "normal"); doc.setFontSize(10); doc.setTextColor(...K);
+  doc.text(`Ref. No.: ${rec.ref}`, L, 160); doc.text(`Date: ${fmtDate(rec.date)}`, R, 160, { align: "right" });
+  const title = (LETTERS[rec.kind] || {}).title || "LETTER";
+  doc.setFont("helvetica", "bold"); doc.setFontSize(13); doc.text(title, 297, 192, { align: "center" });
+  const tw = doc.getTextWidth(title); doc.setLineWidth(0.8); doc.setDrawColor(...K); doc.line(297 - tw / 2, 195, 297 + tw / 2, 195);
+  let y = 222;
+  const para = (txt, o = {}) => { const fs = o.size || 10.6; doc.setFont("helvetica", o.bold ? "bold" : "normal"); doc.setFontSize(fs); const ls = doc.splitTextToSize(pdfTxt(txt), Wd - (o.indent || 0)); if (y + ls.length * fs * 1.4 > 790) { doc.addPage(); y = 80; } doc.text(ls, L + (o.indent || 0), y, { lineHeightFactor: 1.4, maxWidth: Wd - (o.indent || 0), align: o.justify === false ? "left" : "justify" }); y += ls.length * fs * 1.4 + (o.gap == null ? 7 : o.gap); };
+  const des = pdfTxt(d.designation), org = "Dreamer Swimming Foundation, Barasat";
+  const addrLines = doc.splitTextToSize(pdfTxt(priv.address || ""), 260);
+  if (rec.kind === "joining" || rec.kind === "relieving") {
+    doc.setFont("helvetica", "normal"); doc.setFontSize(10.6); doc.text("To,", L, y); y += 15;
+    doc.setFont("helvetica", "bold"); doc.text(name, L, y); y += 14;
+    doc.setFont("helvetica", "normal"); if (priv.guardian) { doc.text(`C/o ${pdfTxt(priv.guardian)}`, L, y); y += 14; }
+    addrLines.slice(0, 3).forEach((l) => { doc.text(l, L, y); y += 14; });
+    if (t.phone) { doc.text(`Mobile: ${t.phone}`, L, y); y += 14; }
+    y += 10; doc.setFont("helvetica", "bold"); doc.text(`Subject: ${rec.kind === "joining" ? "Appointment as " + des : "Relieving from the post of " + des}`, L, y); y += 22;
+    doc.setFont("helvetica", "normal"); doc.text(`Dear ${pdfTxt(rec.name || t.name)},`, L, y); y += 20;
+  }
+  if (rec.kind === "joining") {
+    para(`With reference to your application and the interview held with us, we are pleased to appoint you as ${des} at ${org}, with effect from ${fmtDate(d.join)}, on the following terms and conditions:`);
+    const terms = [
+      `Position: ${des}${t.speciality ? " (" + pdfTxt(t.speciality) + ")" : ""}.`,
+      `Date of joining: ${fmtDate(d.join)}. Place of work: the Foundation's swimming pool at Singha Garh, Nabapally, Barasat.`,
+      `Duty: ${pdfTxt(d.duty || "batches as assigned by the Director")}. You will report at least 15 minutes before your batch.`,
+      d.salary ? `Remuneration: Rs. ${Number(d.salary).toLocaleString("en-IN")}/- (Rupees ${inWords(+d.salary)} only) per month, paid by the 10th of the following month.` : "",
+      +d.probation ? `Probation: ${d.probation} months from the date of joining. On satisfactory performance your appointment will be confirmed in writing.` : "",
+      "You will follow the safety rules of the pool at all times, supervise swimmers in your batch closely and report every accident or incident to the office the same day.",
+      "Swimmers' personal details, photographs and records are confidential and must not be shared or used outside the Foundation.",
+      `Either party may end this appointment by giving ${d.notice || 30} days' notice in writing.`,
+    ].concat(String(d.extra || "").split(/\n+/).map((x) => x.trim()).filter(Boolean)).filter(Boolean);
+    terms.forEach((x, i) => { const y0 = y; para(x, { indent: 24, size: 10.2, gap: 3 }); doc.setFont("helvetica", "normal"); doc.setFontSize(10.2); doc.text(`${i + 1}.`, L + 6, y0 > y ? 80 : y0); });
+    y += 6; para("Please sign the duplicate copy of this letter as a token of your acceptance and return it to the office. We welcome you to the Dreamer Swimming Foundation family and wish you a long and rewarding association with us.");
+  } else if (rec.kind === "experience") {
+    doc.setFont("helvetica", "bold"); doc.setFontSize(11); doc.text("TO WHOM IT MAY CONCERN", 297, y, { align: "center" }); y += 30;
+    const who = `${name}${priv.guardian ? ", C/o " + pdfTxt(priv.guardian) : ""}${addrLines.length ? ", residing at " + pdfTxt(priv.address) : ""}`;
+    para(`This is to certify that ${who}, has worked with ${org} as ${des} ${d.to ? `from ${fmtDate(d.join)} to ${fmtDate(d.to)}` : `since ${fmtDate(d.join)} and is working with us till date`}.`);
+    if (d.duty) para(`During this period the main responsibilities included ${pdfTxt(d.duty)}.`);
+    para(`We found ${pdfTxt(rec.name || t.name)} sincere, punctual and dependable, with ${d.conduct || "very good"} conduct and character throughout the period of service.`);
+    para(`We wish ${pdfTxt(rec.name || t.name)} every success in the future.`);
+  } else {
+    para(`This is with reference to ${d.resign ? `your letter of resignation dated ${fmtDate(d.resign)}` : "your request to be relieved"}. Your resignation has been accepted, and you are relieved from your duties as ${des} at ${org} with effect from the close of working hours on ${fmtDate(d.to)}.`);
+    if (d.join) para(`Your period of service with us was from ${fmtDate(d.join)} to ${fmtDate(d.to)}.`);
+    para("We confirm that you have handed over all charge, records and Foundation property in your possession, and that nothing is due from you to the Foundation.");
+    para("We thank you for your contribution to our swimmers and wish you all the best for the future.");
+  }
+  // signatures
+  // signatures stay together on the page; a long letter moves them to a second page
+  y = Math.max(y + 20, 650);
+  if (y > 742) { doc.addPage(); y = 90; }
+  doc.setTextColor(...K); doc.setFont("helvetica", "normal"); doc.setFontSize(10.4); doc.text("For Dreamer Swimming Foundation", R, y, { align: "right" });
+  doc.setLineWidth(0.6); doc.setDrawColor(...K); doc.line(R - 150, y + 40, R, y + 40); doc.text("Director", R - 75, y + 53, { align: "center" });
+  if (rec.kind === "joining") { doc.line(L, y + 40, L + 170, y + 40); doc.text("Accepted: signature of employee", L + 85, y + 53, { align: "center" }); doc.setFontSize(9); doc.text("Date: ____________", L, y + 70); }
+  const pages = doc.getNumberOfPages();
+  for (let i = 1; i <= pages; i++) {
+    doc.setPage(i); doc.setFont("helvetica", "normal"); doc.setFontSize(7); doc.setTextColor(120, 120, 120);
+    doc.text(`${rec.ref}${t.staffNo ? " · " + t.staffNo : ""} · computer-generated letter, valid with the Director's signature and seal${pages > 1 ? ` · page ${i} of ${pages}` : ""}`, 297, 826, { align: "center" });
+  }
+  doc.save(`${rec.kind}-letter-${pdfTxt(rec.name || t.name).replace(/\s+/g, "-")}-${rec.ref.replace(/\//g, "-")}.pdf`);
+}
+// rupees in words (Indian system) for the appointment letter
+function inWords(n) {
+  n = Math.floor(+n || 0); if (!n) return "Zero";
+  const a = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen", "Seventeen", "Eighteen", "Nineteen"];
+  const b = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"];
+  const two = (x) => (x < 20 ? a[x] : b[Math.floor(x / 10)] + (x % 10 ? " " + a[x % 10] : ""));
+  const three = (x) => (x >= 100 ? a[Math.floor(x / 100)] + " Hundred" + (x % 100 ? " " + two(x % 100) : "") : two(x));
+  const parts = []; const cr = Math.floor(n / 1e7), lk = Math.floor((n % 1e7) / 1e5), th = Math.floor((n % 1e5) / 1000), rest = n % 1000;
+  if (cr) parts.push(three(cr) + " Crore"); if (lk) parts.push(two(lk) + " Lakh"); if (th) parts.push(two(th) + " Thousand"); if (rest) parts.push(three(rest));
+  return parts.join(" ");
+}
+function drawStaffCard(cv, t, priv, logo, photo) {
+  const g = cv.getContext("2d"), W = cv.width, H = cv.height, F1 = "Inter, Arial, sans-serif", MONO = "'Space Mono', monospace";
+  const grd = g.createLinearGradient(0, 0, W, H); grd.addColorStop(0, "#1B1440"); grd.addColorStop(1, "#04222E");
+  g.fillStyle = grd; g.fillRect(0, 0, W, H);
+  g.strokeStyle = "rgba(255,107,77,0.25)"; g.lineWidth = 3;
+  for (let k = 0; k < 4; k++) { g.beginPath(); for (let x = 0; x <= W; x += 8) { const y = 470 + k * 34 + Math.sin(x / 70 + k) * 12; x ? g.lineTo(x, y) : g.moveTo(x, y); } g.stroke(); }
+  g.fillStyle = "#fff"; rr(g, 36, 30, 150, 92, 16); g.fill();
+  if (logo) { const lw = 126, lh = (lw * logo.naturalHeight) / logo.naturalWidth; g.drawImage(logo, 48, 30 + (92 - lh) / 2, lw, lh); }
+  g.fillStyle = "#fff"; g.font = `700 34px ${F1}`; g.fillText("DREAMER SWIMMING", 206, 72); g.fillText("FOUNDATION", 206, 110);
+  g.textAlign = "right"; g.font = `700 20px ${MONO}`; g.fillStyle = "#FF8A70"; g.fillText("STAFF ID", W - 36, 66); g.textAlign = "left";
+  const px = 36, py = 160, pw = 214, ph = 268;
+  g.save(); rr(g, px, py, pw, ph, 18); g.clip(); g.fillStyle = "rgba(255,255,255,0.14)"; g.fillRect(px, py, pw, ph);
+  if (photo) { const r = Math.max(pw / photo.width, ph / photo.height); g.drawImage(photo, px + (pw - photo.width * r) / 2, py + (ph - photo.height * r) / 2, photo.width * r, photo.height * r); }
+  g.restore(); g.strokeStyle = "rgba(255,255,255,0.6)"; g.lineWidth = 3; rr(g, px, py, pw, ph, 18); g.stroke();
+  const tx = 278, maxW = W - tx - 36;
+  fitText(g, t.name || "", maxW, 42, 700, F1); g.fillStyle = "#fff"; g.fillText(t.name || "", tx, 200);
+  const row = (label, value, x, y, w) => { g.font = `700 15px ${MONO}`; g.fillStyle = "#FF8A70"; g.fillText(label, x, y); fitText(g, value || "—", w, 25, 600, F1); g.fillStyle = "#fff"; g.fillText(value || "—", x, y + 28); };
+  row("STAFF NO.", t.staffNo, tx, 246, maxW);
+  row("DESIGNATION", t.designation || (t.role === "admin" ? "Administrator" : "Trainer"), tx, 314, maxW);
+  row("PHONE", t.phone, tx, 382, 300); row("BLOOD", priv.blood, tx + 330, 382, 120);
+  row("JOINED", t.joinDate ? fmtDate(t.joinDate) : "", tx + 470, 382, maxW - 470);
+  g.fillStyle = "rgba(255,255,255,0.88)"; g.font = `500 17px ${F1}`;
+  g.fillText("If found, please return to the office", 36, 596);
+  g.textAlign = "right"; g.fillText("Barasat, Kolkata · 87772 92030", W - 36, 596); g.textAlign = "left";
+}
 
 function editStaff(t, self, after) {
   const admin = A.role === "admin";
@@ -2515,7 +2965,8 @@ async function settingsBoard(box, fees) {
     tile("session", "📅", "Session", ss ? (sessionOpen(ss) ? `${esc(ss.name)} · ${days} days left` : `${esc(ss.name)} closed`) : "None open", ss && sessionOpen(ss) ? (days < 0 ? "warn" : "ok") : "warn"),
     tile("admissions", "📝", "Admissions", A.portal.admissionsOpen ? "Open" : "Closed", A.portal.admissionsOpen ? "ok" : "muted"),
     tile("attendance", "📍", "QR check-in", A.portal.checkinOpen ? "On" : "Off", A.portal.checkinOpen ? "ok" : "muted"),
-    tile("payments", "💳", "Fees", fees && fees.admission ? `₹${Number(fees.admission).toLocaleString("en-IN")}${A.portal.monthlySub ? ` · ₹${fees.monthly || "—"}/month` : " · no monthly"}` : "Not set", fees && fees.admission ? "ok" : "warn"),
+    (() => { const ks = pkgList(fees).filter((k) => +k.admission > 0), any = (fees && fees.admission) || ks.length;
+      return tile("payments", "💳", "Fees", ks.length ? ks.map((k) => `${k.name}: ₹${Number(k.admission).toLocaleString("en-IN")}`).join(" · ") : fees && fees.admission ? `₹${Number(fees.admission).toLocaleString("en-IN")}${A.portal.monthlySub ? ` · ₹${fees.monthly || "—"}/month` : " · no monthly"}` : "Not set", any ? "ok" : "warn"); })(),
     tile("autopilot", "✨", "AI insights", ap.cfg && ap.cfg.ai === false ? "Off" : ap.status && (ap.status.aiKey || (ap.status.ai && ap.status.ai.text)) ? (ap.status.aiNote && !(ap.status.ai && ap.status.ai.text) ? "Waiting for Gemini" : "On") : "Not connected", ap.cfg && ap.cfg.ai === false ? "muted" : ap.status && (ap.status.aiKey || (ap.status.ai && ap.status.ai.text)) ? "ok" : "muted"),
     tile("notifications", "🔔", "Phone alerts", pushConfigured() ? "Ready" : "Not set up", pushConfigured() ? "ok" : "warn"),
   ].join("");
@@ -2838,7 +3289,7 @@ async function websiteSection(box) {
 
 // ---------- Settings → Backup
 async function backup(photos, out) {
-  const cols = ["students", "roster", "payments", "attendance", "certificates", "cert_public", "notices", "magazine", "staff", "settings", "sessions", "meta", "public"];
+  const cols = ["students", "roster", "payments", "attendance", "certificates", "cert_public", "notices", "magazine", "staff", "staff_private", "staff_letters", "charges", "settings", "sessions", "meta", "public"];
   const data = { app: "Dreamer Swimming Foundation", exportedAt: new Date().toISOString(), exportedBy: user.email, collections: {} };
   for (const c of cols) {
     out.textContent = `Reading ${c}…`;
@@ -2962,7 +3413,11 @@ async function tSettings(p) {
       <div class="field"><label for="p_upi">UPI ID</label><input id="p_upi" maxlength="60" autocomplete="off" value="${esc(pt.upiId || CFG.upiId || "")}" placeholder="name@okhdfcbank"></div>
       <div class="field"><label for="p_upiname">Name shown to payer</label><input id="p_upiname" maxlength="60" value="${esc(pt.upiName || CFG.upiName || "")}"></div>
       <div class="field"><label for="s_bill">Next bill (receipt) number</label><input id="s_bill" type="number" min="1" step="1" value="${esc((cnt.bill || 0) + 1)}"><p class="form-note">Continue from your paper bill book.</p></div></div>
-      <p class="form-note">Leave a fee blank if the amount varies. Students then enter the amount you tell them.</p>
+      <p class="form-note">Leave a fee blank if the amount varies. Students then enter the amount you tell them. A package's own fees (below) come first; these are used when a package has none.</p>
+      <h4 class="mini-h">Batch packages</h4>
+      <p class="form-note">Students choose a package on the admission form and then one of its batch times. Write one batch per line, with the days if it isn't every day — e.g. <code>Tue · Thu · Sat — Morning 7:20 AM</code> or <code>Sunday — Morning 6:00 AM</code>.</p>
+      <div id="pkgList" class="pkg-list"></div>
+      <div class="cta-row"><button type="button" class="btn btn-outline btn-sm" id="pkgAdd">＋ Add package</button></div>
       <div class="cta-row"><button class="btn btn-coral" type="submit">Save payments</button></div></form>
     <form class="form-card wide" id="set-attendance" novalidate><h3>Attendance</h3>
       ${chk("p_cin", pt.checkinOpen, "Allow QR check-in", "Turn off on holidays or when the pool is closed. Staff can still mark students by hand.")}
@@ -3016,9 +3471,32 @@ async function tSettings(p) {
     if (!(v >= 1 && v <= 24)) return formError(ev.target, "Membership validity must be 1 to 24 months.");
     savePortal(ev.target, { admissionsOpen: $("#p_open").checked, admissionsNote: $("#p_note").value.trim(), validityMonths: v, autoDeleteProof: $("#p_proof").checked }, "Admissions");
   });
+  const pkgCard = (k = {}) => `<fieldset class="pkg-card"><div class="form-grid">
+      <div class="field"><label>Package name *</label><input data-k="name" maxlength="40" value="${esc(k.name || "")}" placeholder="e.g. 3 days a week"></div>
+      <div class="field"><label>Days a week</label><input data-k="days" type="number" min="1" max="7" value="${esc(k.days || "")}"></div>
+      <div class="field"><label>Admission fees (₹)</label><input data-k="admission" type="number" min="0" step="1" value="${esc(k.admission || "")}"></div>
+      <div class="field"><label>Monthly fees (₹)</label><input data-k="monthly" type="number" min="0" step="1" value="${esc(k.monthly || "")}"></div>
+      <div class="field full"><label>Batch times <span class="hint">(one per line)</span></label><textarea data-k="batches" rows="4" maxlength="1500">${esc((k.batches || []).join("\n"))}</textarea></div>
+    </div><div class="cta-row"><button type="button" class="btn-link danger-t" data-pkgdel>Remove this package</button></div></fieldset>`;
+  $("#pkgList").innerHTML = pkgList(fees).map(pkgCard).join("");
+  const wirePkgDel = () => $$("[data-pkgdel]", p).forEach((b) => (b.onclick = () => b.closest(".pkg-card").remove()));
+  wirePkgDel();
+  $("#pkgAdd").onclick = () => { $("#pkgList").insertAdjacentHTML("beforeend", pkgCard({ batches: [] })); wirePkgDel(); $("#pkgList .pkg-card:last-child [data-k=name]").focus(); };
   $("#set-payments").addEventListener("submit", async (ev) => {
     ev.preventDefault(); const f = ev.target; formError(f, "");
     const n = (v) => (v === "" ? null : Math.max(0, Math.round(+v)));
+    const packages = [];
+    for (const c of $$(".pkg-card", f)) {
+      const g = (k) => $(`[data-k=${k}]`, c).value.trim();
+      const k = { name: g("name"), days: n(g("days")), admission: n(g("admission")), monthly: n(g("monthly")), batches: [...new Set(g("batches").split(/\n+/).map((x) => x.trim()).filter(Boolean))] };
+      if (!k.name && !k.batches.length) continue;
+      if (k.name.length < 2) return formError(f, "Every package needs a name (for example “3 days a week”).");
+      if (packages.some((x) => x.name === k.name)) return formError(f, `Two packages are called “${k.name}”. Give each a different name.`);
+      if (k.days != null && !(k.days >= 1 && k.days <= 7)) return formError(f, `${k.name}: days a week must be 1 to 7.`);
+      if (!k.batches.length) return formError(f, `${k.name}: add at least one batch time.`);
+      if (k.batches.length > 20 || k.batches.some((b) => b.length > 60)) return formError(f, `${k.name}: up to 20 batch times, each at most 60 characters.`);
+      packages.push(k);
+    }
     const upi = $("#p_upi").value.trim(), upiName = $("#p_upiname").value.trim(), bill = Math.round(+$("#s_bill").value);
     if (upi && !/^[a-zA-Z0-9._-]{2,256}@[a-zA-Z][a-zA-Z0-9]{1,63}$/.test(upi)) return formError(f, "That doesn't look like a UPI ID (for example name@okhdfcbank).");
     if (!(bill >= 1)) return formError(f, "Next bill number must be 1 or more.");
@@ -3027,13 +3505,14 @@ async function tSettings(p) {
     try {
       await busy(f.querySelector("[type=submit]"), "Saving…", async () => {
         const b = F.writeBatch(db);
-        b.set(F.doc(db, "settings", "fees"), { admission: n($("#s_adm").value), monthly: n($("#s_mon").value) });
+        b.set(F.doc(db, "settings", "fees"), { admission: n($("#s_adm").value), monthly: n($("#s_mon").value), packages });
         b.set(F.doc(db, "settings", "portal"), { upiId: upi, upiName, monthlySub: $("#p_sub").checked }, { merge: true });
         if (typeof cnt.bill !== "number" || bill !== cnt.bill + 1) b.set(F.doc(db, "meta", "counters"), { bill: bill - 1 }, { merge: true });
         await b.commit();
       });
       Object.assign(A.portal, { upiId: upi, upiName, monthlySub: $("#p_sub").checked }); applyPortal(A.portal); cnt.bill = bill - 1;
-      logAct("Changed settings", "Payments", `fees ${$("#s_adm").value}/${$("#s_mon").value}, UPI ${upi || "-"}, next bill ${bill}`); toast("Payments saved.");
+      A.fees = { admission: n($("#s_adm").value), monthly: n($("#s_mon").value), packages }; S.fees = A.fees; syncBatches(A.fees);
+      logAct("Changed settings", "Payments", `fees ${$("#s_adm").value}/${$("#s_mon").value}, packages ${packages.map((k) => `${k.name} ${k.admission || "-"}/${k.monthly || "-"}`).join("; ")}, UPI ${upi || "-"}, next bill ${bill}`); toast("Payments saved.");
     } catch (e) { formError(f, errText(e)); }
   });
   $("#set-attendance").addEventListener("submit", (ev) => { ev.preventDefault(); savePortal(ev.target, { checkinOpen: $("#p_cin").checked, checkinHoursOnly: $("#p_hours").checked }, "Attendance"); });

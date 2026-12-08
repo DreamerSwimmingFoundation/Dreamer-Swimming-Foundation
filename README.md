@@ -84,9 +84,18 @@ Check these in order:
 
 ## Admission form, receipts and the attendance QR
 
-- **Admission form** has the same fields as the printed BDSF form, plus an age proof (Aadhaar card, birth certificate or voter card, as a photo or a PDF up to 700 KB). Swimmers must be 5 or older; the database enforces this too. Students and admins can download the filled form as a PDF in the same layout as the paper form. Admins see the age proof in **Applications** and can delete it after checking (privacy).
+- **Admission form** has the same fields as the printed BDSF form, plus an age proof (Aadhaar card, birth certificate, voter card or driving licence, as a photo or a PDF up to 700 KB). Swimmers must be 5 or older; the database enforces this too. Students and admins can download the filled form as a PDF in the same layout as the paper form. Admins see the age proof in **Applications** and can delete it after checking (privacy).
 - **Receipts**: payments use the bill-book heads (Admission Fees, Subscription, Development Fund, Donation, Swimer Development Fund, Annual Meet, Service Charge). Verifying a payment gives it the next bill number and the student can download the receipt in the bill-book layout. Set **Settings → Next bill number** once to continue from the paper book.
 - **Attendance QR**: Staff portal → Attendance → **Create check-in QR** (once), then stand next to where the poster will hang and tap **Set check-in point here**. Download the poster PDF and put it up. Students scan it from the Student portal; it counts only within 20 m of that point. Use **Replace QR** if the poster is copied.
+
+## Packages, office charges and staff letters (v3.3)
+
+- **Batch packages** (Settings → Payments → *Batch packages*): e.g. *3 days a week* and *5 days a week*, each with its own admission and monthly fees and its own batch times (one per line, e.g. `Tue · Thu · Sat — Morning 7:20 AM`, `Sunday — Morning 6:00 AM`). Applicants choose a package and then one of its batches; the admission fee follows the package. The Resi No. field is no longer asked.
+- **Age proof** can also be a **driving licence**.
+- **Office charges** (Payments → *Charge a student / record a payment at the office*): Certificate Issue, ID Card Re-issue, Experience Certificate and Other Charges, alongside Development Fund, Donation, Swimmer Development Fund, Annual Meet and Service Charge. Add a **due** for one student, a batch or everyone (the student sees *To pay* in the portal with a Pay button), or record a payment **received now** (gets the next bill number and receipt). Unpaid dues are listed with *Received (cash)*, WhatsApp reminder and *Waive*.
+- **Staff** (Staff → *Add new staff* / *Profile & letters*): designation, joining date, birth date, address, qualification, experience, salary, blood group, photo and **CV upload**. Generate the **Joining (appointment) letter**, **Experience certificate**, **Relieving letter** (reference numbers DSF/HR/year/no., kept in a register) and a **Staff ID card**. Salary, address and CV are visible to administrators and that staff member only.
+
+**Re-publish `firestore.rules` after this update** (Firebase console → Firestore → Rules → paste → Publish). Until then new admission forms, dues and staff profiles are refused by the old rules.
 
 ## Custom domain (dreamerswimmingfoundation.org)
 

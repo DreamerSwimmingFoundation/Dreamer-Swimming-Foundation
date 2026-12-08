@@ -225,6 +225,49 @@ await t("monthly subscription switch must be yes/no", () => assertFails(setDoc(d
 await t("AI settings save", () => assertSucceeds(setDoc(doc(ADM(), "settings/autopilot"), { enabled: true, ai: true, aiLanguage: "bn", trendAlerts: true })));
 await t("AI language must be a known one", () => assertFails(setDoc(doc(ADM(), "settings/autopilot"), { enabled: true, aiLanguage: "fr" })));
 
+// ---------- v3.3: packages, driving licence, office charges, staff profiles and letters
+const app2 = (o = {}) => { const a = app(Object.assign({ email: "p3@gmail.com", package: "3 days a week", batch: "Tue · Thu · Sat — Morning 7:20 AM" }, o)); delete a.resi; return a; };
+await t("an application with a package, a custom batch and no Resi No. is accepted", () => assertSucceeds(setDoc(doc(as("p3", "p3@gmail.com"), "students/p3"), app2())));
+await t("driving licence is accepted as age proof", () => assertSucceeds(setDoc(doc(as("p4", "p4@gmail.com"), "students/p4"), app2({ email: "p4@gmail.com", proofType: "Driving licence" }))));
+await t("a driving licence can be uploaded", () => assertSucceeds(setDoc(doc(as("p4", "p4@gmail.com"), "proofs/p4"), Object.assign({}, PROOF, { type: "Driving licence" }))));
+await t("a package name can't be huge", () => assertFails(setDoc(doc(as("p5", "p5@gmail.com"), "students/p5"), app2({ email: "p5@gmail.com", package: "x".repeat(41) }))));
+await t("re-admission can choose a package", async () => {
+  await env.withSecurityRulesDisabled((c) => updateDoc(doc(c.firestore(), "students/old1"), { status: "inactive" }));
+  await assertSucceeds(updateDoc(doc(OLD(), "students/old1"), { status: "readmit", readmitProgram: "Advance Training", readmitPackage: "5 days a week", readmitBatch: "Night 8:00 PM", readmitAt: serverTimestamp(), consent: true, updatedAt: serverTimestamp() }));
+});
+const CASH = (o = {}) => { const x = PAY(Object.assign({ method: "cash" }, o)); delete x.utr; return x; };
+const CHG = (o = {}) => Object.assign({ uid: "stu1", name: "AARAV DAS", studentId: "DSF-2026-0001", items: { "ID Card Re-issue Charge": 50 }, amount: 50, note: "Lost card", status: "due", by: "admin@gmail.com", at: serverTimestamp() }, o);
+await t("admin can raise a due (ID card re-issue)", () => assertSucceeds(setDoc(doc(ADM(), "charges/c1"), CHG())));
+await t("a due can't be raised in someone else's name", () => assertFails(setDoc(doc(ADM(), "charges/c2"), CHG({ by: "coach@gmail.com" }))));
+await t("trainers can't raise dues", () => assertFails(setDoc(doc(TRN(), "charges/c3"), CHG({ by: "coach@gmail.com" }))));
+await t("a due needs a known fee head", () => assertFails(setDoc(doc(ADM(), "charges/c4"), CHG({ items: { Party: 50 } }))));
+await t("a student can see their own dues", () => assertSucceeds(getDocs(query(collection(STU(), "charges"), where("uid", "==", "stu1")))));
+await t("a student can't see someone else's dues", () => assertFails(getDoc(doc(X(), "charges/c1"))));
+await t("a student can't waive their own due", () => assertFails(updateDoc(doc(STU(), "charges/c1"), { status: "waived" })));
+await t("a student pays a due with the new fee heads", () => assertSucceeds(setDoc(doc(STU(), "payments/upi_431234567877"), PAY({ utr: "431234567877", purpose: "ID Card Re-issue Charge", items: { "ID Card Re-issue Charge": 50 }, amount: 50, chargeId: "c1" }))));
+await t("a student can't pretend the office recorded a payment", () => assertFails(setDoc(doc(STU(), "payments/upi_431234567878"), PAY({ utr: "431234567878", recordedBy: "admin@gmail.com" }))));
+await t("admin records a cash payment at the office", () => assertSucceeds(setDoc(doc(ADM(), "payments/cash1"), CASH({ purpose: "Annual Meet", items: { "Annual Meet": 300, "Certificate Issue Charge": 100 }, amount: 400, recordedBy: "admin@gmail.com" }))));
+await t("an office payment must be for a real student", () => assertFails(setDoc(doc(ADM(), "payments/cash2"), CASH({ uid: "nobody", recordedBy: "admin@gmail.com" }))));
+await t("trainers can't record payments", () => assertFails(setDoc(doc(TRN(), "payments/cash3"), CASH({ recordedBy: "coach@gmail.com" }))));
+await t("admin marks a due paid", () => assertSucceeds(updateDoc(doc(ADM(), "charges/c1"), { status: "paid", paymentId: "cash1", paidAt: serverTimestamp() })));
+await t("a due's amount can't be changed afterwards", () => assertFails(updateDoc(doc(ADM(), "charges/c1"), { amount: 5 })));
+await t("admin adds staff with designation, joining date and photo", () => assertSucceeds(setDoc(doc(ADM(), "staff/new.coach@gmail.com"), { name: "New Coach", phone: "9830011111", speciality: "Beginners", role: "trainer", active: true, email: "new.coach@gmail.com", staffNo: "DSF-ST-003", designation: "Swimming Trainer", joinDate: "2026-12-08", photo: PHOTO, createdAt: serverTimestamp() })));
+await t("staff fields outside the list are refused", () => assertFails(setDoc(doc(ADM(), "staff/x.coach@gmail.com"), { name: "X Coach", role: "trainer", active: true, salary: 9000 })));
+const PRIV = { dob: "1990-05-01", guardian: "S. Das", qualification: "NIS", experience: "4 years", salary: 12000, blood: "B+", address: "Barasat", updatedAt: serverTimestamp() };
+await t("admin saves a staff private profile", () => assertSucceeds(setDoc(doc(ADM(), "staff_private/new.coach@gmail.com"), PRIV)));
+await t("trainers can't read another staff member's private profile", () => assertFails(getDoc(doc(TRN(), "staff_private/new.coach@gmail.com"))));
+await t("staff can read their own private profile", () => assertSucceeds(getDoc(doc(as("nc", "new.coach@gmail.com"), "staff_private/new.coach@gmail.com"))));
+await t("salary must be a whole number", () => assertFails(setDoc(doc(ADM(), "staff_private/new.coach@gmail.com"), Object.assign({}, PRIV, { salary: "lots" }))));
+const CV = { mime: "application/pdf", name: "cv.pdf", data: "data:application/pdf;base64," + "C".repeat(500), at: serverTimestamp(), by: "admin@gmail.com" };
+await t("admin uploads a staff CV", () => assertSucceeds(setDoc(doc(ADM(), "staff_cv/new.coach@gmail.com"), CV)));
+await t("a CV must be a PDF or photo", () => assertFails(setDoc(doc(ADM(), "staff_cv/new.coach@gmail.com"), Object.assign({}, CV, { mime: "text/html", data: "data:text/html;base64,AAAA" }))));
+await t("trainers can't read someone else's CV", () => assertFails(getDoc(doc(TRN(), "staff_cv/new.coach@gmail.com"))));
+const LET = { mail: "new.coach@gmail.com", name: "New Coach", kind: "joining", ref: "DSF/HR/2026/001", date: TODAY, data: { designation: "Swimming Trainer", join: "2026-12-08", salary: "12000" }, by: "admin@gmail.com", at: serverTimestamp() };
+await t("admin issues a joining letter", () => assertSucceeds(setDoc(doc(ADM(), "staff_letters/l1"), LET)));
+await t("issued letters can't be edited or deleted", async () => { await assertFails(updateDoc(doc(ADM(), "staff_letters/l1"), { ref: "X" })); await assertFails(deleteDoc(doc(ADM(), "staff_letters/l1"))); });
+await t("trainers can't issue letters", () => assertFails(setDoc(doc(TRN(), "staff_letters/l2"), Object.assign({}, LET, { by: "coach@gmail.com" }))));
+await t("a letter must be a known kind", () => assertFails(setDoc(doc(ADM(), "staff_letters/l3"), Object.assign({}, LET, { kind: "termination" }))));
+
 await env.cleanup();
 const fails = results.filter((r) => r[0] === "FAIL");
 const out = results.map((r) => r.join("  ")).join("\n") + `\n\nRULES: ${results.length - fails.length} passed, ${fails.length} failed\n`;

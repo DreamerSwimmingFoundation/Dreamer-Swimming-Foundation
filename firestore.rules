@@ -58,7 +58,7 @@ service cloud.firestore {
     function appKeys() {
       return ['name', 'dob', 'gender', 'phone', 'emergency', 'program', 'batch', 'blood', 'guardian',
               'address', 'photo', 'consent', 'guardianConsent', 'email', 'updatedAt',
-              'mother', 'po', 'ps', 'dist', 'pin', 'resi', 'height', 'weight', 'level', 'occupation', 'proofType'];
+              'mother', 'po', 'ps', 'dist', 'pin', 'resi', 'height', 'weight', 'level', 'occupation', 'proofType', 'package'];
     }
     function validApp(d) {
       return d.name is string && d.name.size() >= 2 && d.name.size() <= 80
@@ -68,12 +68,26 @@ service cloud.firestore {
         && d.photo is string && d.photo.size() > 100 && d.photo.size() <= 80000
         && d.photo.matches('^data:image/jpeg;base64,[A-Za-z0-9+/=]+$')
         && d.consent == true
-        && shortText(d, 'gender', 30) && shortText(d, 'batch', 40) && shortText(d, 'blood', 5)
+        && shortText(d, 'gender', 30) && shortText(d, 'batch', 60) && shortText(d, 'blood', 5) && shortText(d, 'package', 40)
         && shortText(d, 'guardian', 80) && shortText(d, 'address', 300) && shortText(d, 'email', 120)
         && shortText(d, 'mother', 80) && shortText(d, 'po', 60) && shortText(d, 'ps', 60) && shortText(d, 'dist', 60)
         && shortText(d, 'pin', 6) && shortText(d, 'resi', 15) && shortText(d, 'height', 10) && shortText(d, 'weight', 10)
         && shortText(d, 'level', 10) && shortText(d, 'occupation', 80) && shortText(d, 'proofType', 30)
-        && shortText(d, 'readmitProgram', 60) && shortText(d, 'readmitBatch', 40);
+        && shortText(d, 'readmitProgram', 60) && shortText(d, 'readmitBatch', 60) && shortText(d, 'readmitPackage', 40);
+    }
+    function proofTypes() { return ['Aadhaar card', 'Birth certificate', 'Voter card', 'Driving licence']; }
+    // fee heads: the seven printed bill-book heads plus the office charges (keep in sync with portal.js HEADS)
+    function feeHeads() {
+      return ['Admission Fees', 'Subscription', 'Development Fund', 'Donation', 'Swimer Development Fund', 'Annual Meet', 'Service Charge',
+              'Certificate Issue Charge', 'ID Card Re-issue Charge', 'Experience Certificate Charge', 'Other Charges'];
+    }
+    function itemsOk(d) { return d.items is map && d.items.size() >= 1 && d.items.keys().hasOnly(feeHeads()); }
+    function jpegPhoto(v) { return v is string && v.size() > 100 && v.size() <= 80000 && v.matches('^data:image/jpeg;base64,[A-Za-z0-9+/=]+$'); }
+    function docFile(d) {
+      return d.mime in ['image/jpeg', 'application/pdf']
+        && d.name is string && d.name.size() <= 120
+        && d.data is string && d.data.size() <= 950000
+        && (d.data[0:23] == 'data:image/jpeg;base64,' || d.data[0:28] == 'data:application/pdf;base64,');
     }
     // swimmer is at least 5 years old today (India time)
     function fiveOrOlder(dob, t) {
@@ -90,7 +104,7 @@ service cloud.firestore {
         && d.pin is string && d.pin.matches('^[1-9][0-9]{5}$')
         && d.gender in ['Male', 'Female']
         && d.level in ['Novice', 'Swimmer']
-        && d.proofType in ['Aadhaar card', 'Birth certificate', 'Voter card']
+        && d.proofType in proofTypes()
         && fiveOrOlder(d.dob, request.time + duration.value(330, 'm'));
     }
 
@@ -99,7 +113,11 @@ service cloud.firestore {
       allow get: if isStaff() || (verifiedEmail() && myEmail() == mail);
       allow list: if isStaff();
       allow create, update: if isAdmin()
-        && request.resource.data.keys().hasOnly(['name', 'phone', 'speciality', 'role', 'active', 'createdAt', 'email'])
+        && request.resource.data.keys().hasOnly(['name', 'phone', 'speciality', 'role', 'active', 'createdAt', 'email',
+                                                 'designation', 'joinDate', 'photo', 'staffNo'])
+        && shortText(request.resource.data, 'designation', 60) && shortText(request.resource.data, 'staffNo', 20)
+        && (!('joinDate' in request.resource.data) || request.resource.data.joinDate == '' || (request.resource.data.joinDate is string && request.resource.data.joinDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
+        && (!('photo' in request.resource.data) || jpegPhoto(request.resource.data.photo))
         && request.resource.data.role in ['admin', 'trainer']
         && request.resource.data.active is bool
         && request.resource.data.name is string && request.resource.data.name.size() >= 2 && request.resource.data.name.size() <= 60
@@ -109,6 +127,43 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'phone', 'speciality'])
         && request.resource.data.name is string && request.resource.data.name.size() >= 2 && request.resource.data.name.size() <= 60;
       allow delete: if isAdmin() && mail != myEmail();
+    }
+    // private staff profile (birth date, address, salary…): admins and the person only, never other trainers
+    match /staff_private/{mail} {
+      allow get: if isAdmin() || (verifiedEmail() && myEmail() == mail);
+      allow list: if isAdmin();
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(['dob', 'guardian', 'qualification', 'experience', 'salary', 'blood', 'address', 'updatedAt'])
+        && request.resource.data.updatedAt == request.time
+        && shortText(request.resource.data, 'dob', 10) && shortText(request.resource.data, 'guardian', 80)
+        && shortText(request.resource.data, 'qualification', 150) && shortText(request.resource.data, 'experience', 150)
+        && shortText(request.resource.data, 'blood', 5) && shortText(request.resource.data, 'address', 300)
+        && (!('salary' in request.resource.data) || request.resource.data.salary == null
+            || (request.resource.data.salary is int && request.resource.data.salary >= 0 && request.resource.data.salary <= 1000000));
+      allow delete: if isAdmin();
+    }
+    // staff CV / resume (photo or PDF): admins and the person only
+    match /staff_cv/{mail} {
+      allow get: if isAdmin() || (verifiedEmail() && myEmail() == mail);
+      allow list: if isAdmin();
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(['mime', 'name', 'data', 'at', 'by'])
+        && docFile(request.resource.data)
+        && request.resource.data.by == myEmail() && request.resource.data.at == request.time;
+      allow delete: if isAdmin();
+    }
+    // joining / experience / relieving letters issued (register with reference numbers; never edited or deleted)
+    match /staff_letters/{id} {
+      allow read: if isAdmin();
+      allow create: if isAdmin()
+        && request.resource.data.keys().hasOnly(['mail', 'name', 'kind', 'ref', 'date', 'data', 'by', 'at'])
+        && request.resource.data.kind in ['joining', 'experience', 'relieving']
+        && request.resource.data.ref is string && request.resource.data.ref.size() <= 30
+        && request.resource.data.mail is string && request.resource.data.mail.size() <= 120
+        && request.resource.data.name is string && request.resource.data.name.size() <= 80
+        && request.resource.data.data is map && request.resource.data.data.size() <= 12
+        && request.resource.data.by == myEmail() && request.resource.data.at == request.time;
+      allow update, delete: if false;
     }
 
     // ---------- students: full record, only the student and admins ----------
@@ -142,7 +197,7 @@ service cloud.firestore {
         || (isMe(uid)
             && resource.data.status == 'inactive' && request.resource.data.status == 'readmit'
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'phone', 'emergency', 'guardian', 'occupation', 'address',
-                 'height', 'weight', 'readmitProgram', 'readmitBatch', 'readmitAt', 'consent', 'updatedAt'])
+                 'height', 'weight', 'readmitProgram', 'readmitPackage', 'readmitBatch', 'readmitAt', 'consent', 'updatedAt'])
             && request.resource.data.readmitAt == request.time && request.resource.data.updatedAt == request.time
             && request.resource.data.consent == true
             && validApp(request.resource.data)
@@ -175,11 +230,8 @@ service cloud.firestore {
       allow create, update: if isMe(uid)
         && (!exists(studentPath(uid)) || get(studentPath(uid)).data.status in ['applied', 'fee_submitted', 'rejected'])
         && request.resource.data.keys().hasOnly(['type', 'mime', 'name', 'data', 'at'])
-        && request.resource.data.type in ['Aadhaar card', 'Birth certificate', 'Voter card']
-        && request.resource.data.mime in ['image/jpeg', 'application/pdf']
-        && request.resource.data.name is string && request.resource.data.name.size() <= 120
-        && request.resource.data.data is string && request.resource.data.data.size() <= 950000
-        && (request.resource.data.data[0:23] == 'data:image/jpeg;base64,' || request.resource.data.data[0:28] == 'data:application/pdf;base64,')
+        && request.resource.data.type in proofTypes()
+        && docFile(request.resource.data)
         && request.resource.data.at == request.time;
       allow delete: if isAdmin();
     }
@@ -191,27 +243,32 @@ service cloud.firestore {
     }
 
     // ---------- payments ----------
+    function payOk(d, id) {
+      return (!('items' in d) || itemsOk(d))
+        && d.status == 'pending'
+        && d.amount is int && d.amount > 0 && d.amount <= 100000
+        && d.method in ['upi', 'cash']
+        && d.purpose is string && d.purpose.size() <= 60
+        && shortText(d, 'chargeId', 40)
+        // UPI: 12-digit UTR, and the document id is "upi_<UTR>" so the same UTR can't be submitted twice
+        && (d.method == 'cash' || (d.utr is string && d.utr.matches('^[0-9]{12}$') && id == 'upi_' + d.utr))
+        && (!('shot' in d) || (d.shot is string && d.shot.size() <= 200000 && d.shot.matches('^data:image/jpeg;base64,[A-Za-z0-9+/=]+$')))
+        && d.createdAt == request.time;
+    }
     match /payments/{id} {
       allow get, list: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid);
+      // a student submits their own payment…
       allow create: if signedIn()
         && exists(studentPath(request.auth.uid))
-        && request.resource.data.keys().hasOnly(['uid', 'name', 'studentId', 'purpose', 'items', 'amount', 'method', 'utr', 'shot', 'status', 'createdAt'])
-        && (!('items' in request.resource.data)
-            || (request.resource.data.items is map && request.resource.data.items.size() >= 1
-                && request.resource.data.items.keys().hasOnly(['Admission Fees', 'Subscription', 'Development Fund', 'Donation', 'Swimer Development Fund', 'Annual Meet', 'Service Charge'])))
+        && request.resource.data.keys().hasOnly(['uid', 'name', 'studentId', 'purpose', 'items', 'amount', 'method', 'utr', 'shot', 'status', 'createdAt', 'chargeId'])
         && request.resource.data.uid == request.auth.uid
-        && request.resource.data.status == 'pending'
-        && request.resource.data.amount is int
-        && request.resource.data.amount > 0 && request.resource.data.amount <= 100000
-        && request.resource.data.method in ['upi', 'cash']
-        && request.resource.data.purpose is string && request.resource.data.purpose.size() <= 60
-        // UPI: 12-digit UTR, and the document id is "upi_<UTR>" so the same UTR can't be submitted twice
-        && (request.resource.data.method == 'cash'
-            || (request.resource.data.utr is string && request.resource.data.utr.matches('^[0-9]{12}$') && id == 'upi_' + request.resource.data.utr))
-        && (!('shot' in request.resource.data)
-            || (request.resource.data.shot is string && request.resource.data.shot.size() <= 200000
-                && request.resource.data.shot.matches('^data:image/jpeg;base64,[A-Za-z0-9+/=]+$')))
-        && request.resource.data.createdAt == request.time;
+        && payOk(request.resource.data, id);
+      // …or an administrator records one received at the office (it is then verified and gets a bill number)
+      allow create: if isAdmin()
+        && request.resource.data.keys().hasOnly(['uid', 'name', 'studentId', 'purpose', 'items', 'amount', 'method', 'utr', 'status', 'createdAt', 'chargeId', 'recordedBy'])
+        && request.resource.data.uid is string && exists(studentPath(request.resource.data.uid))
+        && request.resource.data.recordedBy == myEmail()
+        && payOk(request.resource.data, id);
       allow update: if isAdmin();
       allow delete: if false;   // books of account: a receipt is cancelled ("void"), never deleted
       match /history/{h} {
@@ -219,6 +276,23 @@ service cloud.firestore {
         allow create: if isStaff() && historyOk();
         allow update, delete: if false;
       }
+    }
+
+    // ---------- office charges (dues): raised by admins, paid by the student from the portal ----------
+    match /charges/{id} {
+      allow get, list: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isAdmin()
+        && request.resource.data.keys().hasOnly(['uid', 'name', 'studentId', 'items', 'amount', 'note', 'status', 'by', 'at'])
+        && request.resource.data.uid is string && request.resource.data.name is string && request.resource.data.name.size() <= 80
+        && itemsOk(request.resource.data)
+        && request.resource.data.amount is int && request.resource.data.amount > 0 && request.resource.data.amount <= 100000
+        && shortText(request.resource.data, 'note', 120) && shortText(request.resource.data, 'studentId', 30)
+        && request.resource.data.status == 'due'
+        && request.resource.data.by == myEmail() && request.resource.data.at == request.time;
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'paymentId', 'paidAt', 'waivedBy', 'waivedAt'])
+        && request.resource.data.status in ['due', 'paid', 'waived'];
+      allow delete: if isAdmin();
     }
 
     // ---------- attendance: one document per student per day, id = uid_YYYY-MM-DD ----------
@@ -379,7 +453,7 @@ service cloud.firestore {
         && (request.resource.data.kind != 'trainers_meeting' || isAdmin())
         && request.resource.data.audience in ['students', 'batch', 'student', 'staff', 'everyone']
         && request.resource.data.title is string && request.resource.data.title.size() >= 3 && request.resource.data.title.size() <= 120
-        && shortText(request.resource.data, 'body', 2000) && shortText(request.resource.data, 'batch', 40) && shortText(request.resource.data, 'uid', 128)
+        && shortText(request.resource.data, 'body', 2000) && shortText(request.resource.data, 'batch', 60) && shortText(request.resource.data, 'uid', 128)
         && shortText(request.resource.data, 'meetDate', 10) && shortText(request.resource.data, 'meetTime', 5) && shortText(request.resource.data, 'place', 120)
         && (!('link' in request.resource.data) || (request.resource.data.link is string && request.resource.data.link.size() <= 300 && request.resource.data.link.matches('^https://[^ ]+$')))
         && request.resource.data.by == myEmail() && request.resource.data.at == request.time;

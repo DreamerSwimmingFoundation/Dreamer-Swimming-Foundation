@@ -148,6 +148,9 @@ const portalSnap = await db.doc("settings/portal").get();
 const portal = portalSnap.exists ? portalSnap.data() : {};
 const feesSnap = await db.doc("settings/fees").get();
 const fees = feesSnap.exists ? feesSnap.data() : {};
+// batch times of the office's packages (Settings → Payments → Batch packages); the portal's defaults until they are saved
+const DEFAULT_PKG_BATCHES = ["Tue · Thu · Sat — Morning 7:20 AM", "Sunday — Morning 6:00 AM"];
+const KNOWN_BATCHES = new Set(BATCHES.concat(DEFAULT_PKG_BATCHES, ...(Array.isArray(fees.packages) ? fees.packages.map((k) => (k && k.batches) || []) : [])));
 
 if (!cfg.enabled) {
   await db.doc("autopilot/status").set({ lastRun: FieldValue.serverTimestamp(), ok: true, actions: ["Autopilot is switched off in Settings."], today });
@@ -288,7 +291,7 @@ await job("Data health", cfg.dataHealth, async () => {
   for (const s of students) {
     if (s.studentId) (ids[s.studentId] = ids[s.studentId] || []).push(s.name);
     if (s.status === "active" && !s.studentId) err(`${s.name} is active but has no Student ID.`);
-    if (s.status === "active" && s.batch && !BATCHES.includes(s.batch)) warn(`${s.name} has an unknown batch “${s.batch}”.`);
+    if (s.status === "active" && s.batch && !KNOWN_BATCHES.has(s.batch)) warn(`${s.name} has an unknown batch “${s.batch}”.`);
     if (s.status === "active" && !s.validTill) {
       if (cfg.autoFix && ss && ss.status === "open") { await db.doc(`students/${s.id}`).update({ validTill: ss.end }); fixes.push(`set “valid till” for ${s.name} to the session end`); }
       else warn(`${s.name} is active but has no “valid till” date.`);
