@@ -1470,3 +1470,6 @@ a.seo-card:hover{ border-color:var(--coral, #FF6B4D); }
   .settings-nav{ grid-template-columns:repeat(6, minmax(0,1fr)); }
 }
 @media (min-width:1180px){ .tabs{ grid-template-columns:repeat(12, minmax(0,1fr)); } .tabs button{ font-size:0.84rem; padding:9px 4px; } }
+/* a trainer has a single tab: no tab bar needed */
+.tabs:has(> button:only-child){ display:none; }
+.callout{ overflow-wrap:anywhere; }

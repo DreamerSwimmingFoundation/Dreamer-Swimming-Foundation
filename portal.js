@@ -9,7 +9,7 @@ const FBC = CFG.firebase || {};
 const root = document.getElementById("app");
 const KIND = root ? root.dataset.portal : "";
 
-const APP_VERSION = "3.4.2";
+const APP_VERSION = "3.4.3";
 const RULES_VERSION = "v3-4";   // must match match /rulescheck/{v} in firestore.rules
 // addresses the site used before dreamerswimmingfoundation.org (printed QR posters still point there)
 const OLD_ORIGINS = ["https://raja2025-tech.github.io", "https://dreamerswimmingfoundation.github.io"];
@@ -1612,8 +1612,9 @@ const A = { staff: null, role: "", tab: "", students: null, payments: null, staf
 // in the order of the office's work: people → money → staff → communication → settings
 const TABS_ADMIN = [["overview", "Overview"], ["applications", "Applications"], ["students", "Students"], ["batches", "Batches"], ["attendance", "Attendance"],
   ["payments", "Payments"], ["certificates", "Certificates"], ["trainers", "Staff"], ["messages", "Messages"], ["notices", "Notices"], ["magazine", "Magazine"], ["settings", "Settings"]];
-const TABS_TRAINER = [["home", "My dashboard"], ["attendance", "Students' attendance"], ["messages", "Messages"], ["magazine", "Magazine"], ["notices", "Notices"]];
-const trainerTabs = () => (A.portal && A.portal.trainersPublish === false ? TABS_TRAINER.slice(0, 2) : TABS_TRAINER);
+// trainers see only their own dashboard (check-in, attendance calendar, their batches)
+const TABS_TRAINER = [["home", "My dashboard"]];
+const trainerTabs = () => TABS_TRAINER;
 
 
 // ---------- automatic sign-out for staff after inactivity (Settings → Security)
@@ -2601,8 +2602,9 @@ function attCalendarHtml(month, days, holidays) {
 }
 const shiftMonth = (month, k) => { const [y, m] = month.split("-").map(Number), d = new Date(Date.UTC(y, m - 1 + k, 1)); return d.toISOString().slice(0, 7); };
 async function staffAttMonth(mail, month) {
-  const snap = await F.getDocs(F.query(F.collection(db, "staff_attendance"), F.where("mail", "==", mail), F.where("day", ">=", month + "-01"), F.where("day", "<=", month + "-31")));
-  return new Map(snap.docs.map((d) => [d.data().day, d.data()]));
+  // one filter only (no composite index needed); the month is picked out here
+  const snap = await F.getDocs(F.query(F.collection(db, "staff_attendance"), F.where("mail", "==", mail)));
+  return new Map(snap.docs.map((d) => d.data()).filter((x) => String(x.day || "").startsWith(month + "-")).map((x) => [x.day, x]));
 }
 async function holidayMap() { const site = await getSite(); return new Map((site.holidays || []).map((h) => [h.slice(0, 10), h.slice(11) || "Holiday"])); }
 // draws the calendar into box and lets the user move between months
