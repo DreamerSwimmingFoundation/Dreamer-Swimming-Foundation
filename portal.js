@@ -401,6 +401,7 @@ function signInView() {
     const slow = setTimeout(() => { const c = $(".signin-card"); if (c && !$(".signin-help", c)) c.insertAdjacentHTML("beforeend", `<p class="form-note signin-help">Sign-in window says <b>“The requested action is invalid”</b>? ${KIND === "admin" ? "In Google Cloud → APIs &amp; Services → Credentials → the Browser key: Website restrictions must include <code>https://bdsf-website-database.firebaseapp.com/*</code>, and API restrictions must include <b>Identity Toolkit API</b> (or “Don't restrict key”)." : "Please tell the office — a sign-in setting needs fixing."}</p>`); }, 12000);
     try { await busy(btn, "Opening Google…", () => F.signInWithPopup(auth, p)); clearTimeout(slow); }
     catch (e) {
+      clearTimeout(slow);
       const c = String(e.code || "");
       // sign-in can't work in this browser: show how to open the page in Chrome / Safari
       if (/operation-not-supported|web-storage-unsupported|popup-blocked|internal-error|disallowed/.test(c) || inAppBrowser()) {
