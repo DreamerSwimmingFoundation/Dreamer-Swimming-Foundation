@@ -9,11 +9,12 @@ const FBC = CFG.firebase || {};
 const root = document.getElementById("app");
 const KIND = root ? root.dataset.portal : "";
 
-const APP_VERSION = "3.6.0";
+const APP_VERSION = "3.7.0";
 const RULES_VERSION = "v3-5";   // must match match /rulescheck/{v} in firestore.rules
 // addresses the site used before dreamerswimmingfoundation.org (printed QR posters still point there)
 const OLD_ORIGINS = ["https://raja2025-tech.github.io", "https://dreamerswimmingfoundation.github.io"];
 const CHANGELOG = [
+  ["3.7.0", "Water feel on the website: slow moving waves and rising bubbles in the page headers, a soft water ripple when buttons and cards are tapped, a gentle aqua glow on “Apply now” and sections that fade in as you scroll. All motion switches off for visitors who choose “Reduce motion” on their phone or computer."],
   ["3.6.0", "New designs: staff ID card in the same style as the Membership Card, a more formal certificate (top colour line kept, gold seal, Director signature), the student data report on the official letterhead, and a blank A4 letterhead PDF in Settings → Website."],
   ["3.5.5", "Small fixes in downloads: a table heading in “My data” no longer sits alone at the bottom of a page; certificates always show their heading."],
   ["3.5.4", "Fee head spelled “Swimmer Development Fund” on receipts, dues and payment forms (older receipts show the new spelling too)."],

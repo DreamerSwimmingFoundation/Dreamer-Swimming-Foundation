@@ -1515,3 +1515,46 @@ body:has(#app[data-portal="admin"]) .action-bar{ display:none; }
 @media (prefers-reduced-motion:reduce){ .wa-prompt{ animation:none; } }
 .callout.ok{ background:#E8F6EF; border:1px solid #9FD6B9; color:#0B5A3C; }
 .rv-card{ border:1px solid rgba(6,34,43,0.12); border-radius:14px; padding:12px 14px 4px; margin:0 0 10px; }
+
+/* ===== v3.7 — water motion: hero waves, bubbles, ripple, Apply-now glow, scroll reveals (all off with “Reduce motion”) ===== */
+.hero-waves{ position:absolute; left:0; right:0; bottom:-1px; z-index:2; height:clamp(56px, 7.5vw, 110px); overflow:hidden; pointer-events:none; }
+.hero > .stat-strip{ padding-bottom:calc(46px + clamp(40px, 5.5vw, 84px)); }
+.hw{ position:absolute; left:0; bottom:0; width:200%; max-width:none; height:100%; will-change:transform; display:block; }
+.hw1 path{ fill:rgba(47,217,196,0.22); } .hw2 path{ fill:rgba(255,255,255,0.28); } .hw3 path{ fill:var(--foam); }
+.hw1{ animation:waveX 26s linear infinite; }
+.hw2{ animation:waveX 17s linear infinite reverse; height:92%; }
+.hw3{ animation:waveX 34s linear infinite; height:78%; }
+@keyframes waveX{ from{ transform:translateX(0); } to{ transform:translateX(-50%); } }
+.page-header{ position:relative; overflow:hidden; }
+.page-header > .container{ position:relative; z-index:2; }
+.page-header .hero-waves{ position:absolute; left:0; right:0; bottom:-1px; height:clamp(28px, 4vw, 52px); margin:0; z-index:1; }
+.page-header .bubbles{ position:absolute; inset:0; z-index:0; pointer-events:none; }
+/* bubbles: a soft highlight and a little side-to-side wobble */
+.bubbles span{ background:radial-gradient(circle at 32% 30%, rgba(255,255,255,0.55) 0 14%, rgba(255,255,255,0.12) 36%, rgba(47,217,196,0.08) 100%); border:1px solid rgba(255,255,255,0.22); animation-name:riseWobble; }
+.bubbles span:nth-child(7){ left:34%; width:9px;  height:9px;  animation-duration:15s; animation-delay:6s; }
+.bubbles span:nth-child(8){ left:56%; width:5px;  height:5px;  animation-duration:10s; animation-delay:3.5s; }
+.bubbles span:nth-child(9){ left:72%; width:13px; height:13px; animation-duration:19s; animation-delay:7s; }
+.bubbles span:nth-child(10){ left:14%; width:8px; height:8px;  animation-duration:12.5s; animation-delay:8s; }
+@keyframes riseWobble{
+  0%{ transform:translate(0, 0); opacity:0; } 10%{ opacity:1; }
+  25%{ transform:translate(10px, -28vh); } 50%{ transform:translate(-8px, -56vh); } 75%{ transform:translate(12px, -84vh); }
+  90%{ opacity:0.6; } 100%{ transform:translate(4px, -115vh); opacity:0; }
+}
+.page-header .bubbles span{ animation-duration:11s; }
+/* ripple on tap */
+.rip-host{ overflow:hidden; }
+.rip{ position:absolute; border-radius:50%; pointer-events:none; transform:scale(0); background:radial-gradient(circle, rgba(255,255,255,0.55) 0%, rgba(47,217,196,0.35) 45%, rgba(47,217,196,0) 70%); animation:ripX .65s ease-out forwards; z-index:0; }
+.rip-host.light .rip{ background:radial-gradient(circle, rgba(11,110,130,0.22) 0%, rgba(47,217,196,0.18) 45%, rgba(47,217,196,0) 70%); }
+@keyframes ripX{ to{ transform:scale(1); opacity:0; } }
+/* soft aqua glow on “Apply now” */
+.nav-cta a.btn-solid[href="admission"], .mobile-menu a.btn-solid[href="admission"], .action-bar .ab-main[href="admission"]{ animation:aquaGlow 3.2s ease-in-out infinite; }
+@keyframes aquaGlow{ 0%,100%{ box-shadow:0 0 0 0 rgba(47,217,196,0), 0 8px 20px -10px rgba(207,68,38,0.5); } 50%{ box-shadow:0 0 18px 4px rgba(47,217,196,0.55), 0 8px 20px -10px rgba(207,68,38,0.5); } }
+/* scroll reveal: small stagger inside grids */
+.js .reveal.rv-1{ transition-delay:.08s; } .js .reveal.rv-2{ transition-delay:.16s; } .js .reveal.rv-3{ transition-delay:.24s; }
+@media (prefers-reduced-motion: reduce){
+  .hw, .bubbles span, .nav-cta a.btn-solid, .mobile-menu a.btn-solid, .action-bar .ab-main{ animation:none !important; }
+  .bubbles{ display:none; } .rip{ display:none; }
+  .js .reveal{ opacity:1; transform:none; }
+}
+/* bubbles start below the edge; “clip” (not “hidden”) so the header can never be scrolled inside itself */
+.hero, .page-header{ overflow:clip; }

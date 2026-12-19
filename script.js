@@ -2682,3 +2682,52 @@ if ("serviceWorker" in navigator && window.isSecureContext) {
     var at = document.getElementById('gAttrib'); if (at) at.hidden = false;
   }).catch(function () { /* keep the numbers already in the page */ });
 })();
+
+// ---------- v3.7 water motion: page-header waves and bubbles, tap ripple, scroll reveals (all skipped with “Reduce motion”)
+(function () {
+  var calm = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (calm) return;
+  // waves + a few bubbles at the bottom of every inner page header
+  var W = "M0,50 C240,85 480,15 720,50 C960,85 1200,15 1440,50 C1680,85 1920,15 2160,50 C2400,85 2640,15 2880,50 L2880,100 L0,100 Z";
+  var W2 = "M0,45 C200,15 520,80 720,45 C920,15 1240,80 1440,45 C1640,15 1960,80 2160,45 C2360,15 2680,80 2880,45 L2880,100 L0,100 Z";
+  document.querySelectorAll(".page-header").forEach(function (h) {
+    if (h.querySelector(".hero-waves")) return;
+    var b = document.createElement("div"); b.className = "bubbles"; b.setAttribute("aria-hidden", "true");
+    b.innerHTML = "<span></span><span></span><span></span><span></span><span></span>";
+    var w = document.createElement("div"); w.className = "hero-waves"; w.setAttribute("aria-hidden", "true");
+    w.innerHTML = '<svg class="hw hw1" viewBox="0 0 2880 100" preserveAspectRatio="none"><path d="' + W2 + '"/></svg>' +
+      '<svg class="hw hw3" viewBox="0 0 2880 100" preserveAspectRatio="none"><path d="' + W + '"/></svg>';
+    h.insertBefore(b, h.firstChild); h.appendChild(w);
+  });
+  // water ripple where a button or card is tapped
+  var SEL = ".btn, .ab-main, .program-card, .why-card, .stat-card, .seo-card, .notice-card, .set-tile, .tab, [role=tab]";
+  document.addEventListener("pointerdown", function (e) {
+    var el = e.target.closest && e.target.closest(SEL);
+    if (!el || el.disabled) return;
+    var cs = getComputedStyle(el);
+    if (cs.position === "static") el.style.position = "relative";
+    el.classList.add("rip-host");
+    if (!/btn-(coral|solid)|ab-main/.test(el.className) && !el.closest(".hero, .page-header")) el.classList.add("light");
+    var r = el.getBoundingClientRect(), d = Math.max(r.width, r.height) * 2.2, s = document.createElement("span");
+    s.className = "rip"; s.style.width = s.style.height = d + "px";
+    s.style.left = (e.clientX - r.left - d / 2) + "px"; s.style.top = (e.clientY - r.top - d / 2) + "px";
+    el.appendChild(s); setTimeout(function () { s.remove(); }, 700);
+  }, { passive: true });
+  // scroll reveals on the other pages too (the home page marks its own); only things below the first screen
+  if (!("IntersectionObserver" in window) || document.querySelector('script[src="portal.js"]')) return;
+  var list = [];
+  document.querySelectorAll("main .section .container > *, main .section [class*='grid'] > *").forEach(function (el) {
+    if (el.closest(".reveal") || el.classList.contains("reveal") || el.querySelector(".reveal")) return;
+    if (el.getBoundingClientRect().top < window.innerHeight * 0.95) return;
+    list.push(el);
+  });
+  var io2 = new IntersectionObserver(function (ents) {
+    ents.forEach(function (en) { if (en.isIntersecting) { en.target.classList.add("is-visible"); io2.unobserve(en.target); } });
+  }, { threshold: 0.12, rootMargin: "0px 0px -40px 0px" });
+  list.forEach(function (el) {
+    if (list.indexOf(el.parentElement) !== -1) return;           // the parent already fades in
+    var sib = Array.prototype.indexOf.call(el.parentElement.children, el);
+    el.classList.add("reveal"); if (/grid/.test(el.parentElement.className)) el.classList.add("rv-" + (sib % 4));
+    io2.observe(el);
+  });
+})();
