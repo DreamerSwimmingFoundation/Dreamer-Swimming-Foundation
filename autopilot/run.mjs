@@ -50,10 +50,18 @@ const toDate = (v) => (v && typeof v.toDate === "function" ? v.toDate() : v ? ne
 const fmt12 = (t) => { const [h, m] = String(t || "").split(":").map(Number); return isNaN(h) ? (t || "") : `${((h + 11) % 12) + 1}:${String(m || 0).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`; };
 
 const actions = [], problems = [], mails = [];
-const say = (t) => { actions.push(t); console.log("•", t); };
+// The repo is public, so Actions logs are public: pass `pub` (no names) for the console; the full text stays in the admin-only report.
+const say = (t, pub) => { actions.push(t); console.log("•", pub || t); };
 
 // ---------- helpers
 async function all(col) { return (await db.collection(col).get()).docs.map((d) => Object.assign({ id: d.id }, d.data())); }
+// payments keep growing for years: the daily jobs read the last 400 days plus everything still waiting
+async function recentPayments(days = 400) {
+  const since = Timestamp.fromDate(new Date(now.getTime() - days * 86400000));
+  const [a, b] = await Promise.all([db.collection("payments").where("createdAt", ">=", since).get(), db.collection("payments").where("status", "==", "pending").get()]);
+  const m = new Map(); a.docs.concat(b.docs).forEach((d) => m.set(d.id, Object.assign({ id: d.id }, d.data())));
+  return [...m.values()];
+}
 // idempotent: the same reminder is never sent twice, even if Autopilot runs again
 async function sendOnce(id, data) {
   try { await db.collection("messages").doc(id).create(Object.assign({ by: "autopilot", auto: true, at: FieldValue.serverTimestamp() }, data)); return true; }
@@ -175,7 +183,7 @@ await job("Expire memberships", cfg.expireMembers, async () => {
     (b) => b.set(db.doc(`roster/${s.id}`), { status: "inactive" }, { merge: true }),
   ]));
   gone.forEach((s) => (s.status = "inactive"));
-  say(`${gone.length} membership(s) expired: ${gone.map((s) => s.name).slice(0, 10).join(", ")}${gone.length > 10 ? "…" : ""}`);
+  say(`${gone.length} membership(s) expired: ${gone.map((s) => s.name).slice(0, 10).join(", ")}${gone.length > 10 ? "…" : ""}`, `${gone.length} membership(s) expired.`);
 });
 
 // 2. close the session after its end date + grace days
@@ -197,7 +205,7 @@ await job("Close session", cfg.closeSession, async () => {
 await job("Fee reminders", cfg.feeReminders && portal.monthlySub === true, async () => {
   if (+today.slice(8, 10) < (+cfg.feeDay || 5)) return;
   const month = today.slice(0, 7);
-  const pays = await all("payments");
+  const pays = await recentPayments();
   const paid = new Set(pays.filter((p) => !["rejected", "void"].includes(p.status) && p.items && p.items.Subscription > 0
     && (String(p.purpose || "").includes(monthLabel) || (!/\(/.test(p.purpose || "") && istDay(toDate(p.createdAt) || now).slice(0, 7) === month))).map((p) => p.uid));
   let n = 0;
@@ -243,7 +251,7 @@ await job("Birthday wishes", cfg.birthdayWishes, async () => {
     const body = `Happy birthday, ${s.name}! 🎂 Wishing you a wonderful year in and out of the water. — Everyone at Dreamer Swimming Foundation`;
     if (await sendOnce(`auto_bday_${s.id}_${today.slice(0, 4)}`, { kind: "birthday", audience: "student", uid: s.id, title: "Happy birthday! 🎂", body })) { names.push(s.name); mails.push({ to: s.email, subject: "Happy birthday from Dreamer Swimming Foundation 🎂", text: body }); }
   }
-  if (names.length) say(`Sent birthday wishes to ${names.join(", ")}.`);
+  if (names.length) say(`Sent birthday wishes to ${names.join(", ")}.`, `Sent ${names.length} birthday wish(es).`);
 });
 
 // 7. remove past holidays from the website
@@ -266,6 +274,17 @@ await job("Delete age proofs", cfg.deleteProofs, async () => {
   say(`Deleted ${del.length} age-proof document(s) of approved students (privacy).`);
 });
 
+// 8b. keep payment records small: drop the UPI screenshot 90 days after a payment was checked
+//     (the payment, its UTR and bill number stay in the books; the picture isn't needed any more)
+await job("Trim old payment screenshots", cfg.trimShots !== false, async () => {
+  const from = Timestamp.fromDate(new Date(now.getTime() - 180 * 86400000)), to = Timestamp.fromDate(new Date(now.getTime() - 90 * 86400000));
+  const snap = await db.collection("payments").where("createdAt", ">=", from).where("createdAt", "<", to).get();
+  const olds = snap.docs.filter((d) => d.data().shot && d.data().status !== "pending");
+  if (!olds.length) return;
+  await commitInChunks(olds.map((d) => (b) => b.update(d.ref, { shot: FieldValue.delete() })));
+  say(`Removed ${olds.length} old UPI screenshot(s) from checked payments (records kept).`);
+});
+
 // 9. clear notifications older than 4 months
 await job("Clear old messages", cfg.cleanMessages, async () => {
   const old = await db.collection("messages").where("at", "<", Timestamp.fromDate(new Date(now.getTime() - 120 * 86400000))).get();
@@ -280,7 +299,7 @@ const warn = (text) => health.push({ level: "warning", text }), err = (text) => 
 let pays = null;
 await job("Data health", cfg.dataHealth, async () => {
   students = await all("students");   // fresh copy: earlier jobs may have changed statuses
-  pays = await all("payments");
+  pays = await recentPayments();
   const roster = Object.fromEntries((await all("roster")).map((r) => [r.id, r]));
   const portalNow = (await db.doc("settings/portal").get()).data() || {};
   const ssDoc = portalNow.sessionId ? await db.doc(`sessions/${portalNow.sessionId}`).get() : null;
@@ -326,7 +345,7 @@ await job("Data health", cfg.dataHealth, async () => {
   const stray = recentAtt.docs.filter((d) => !known.has(d.data().uid) && d.data().uid !== "erased").length;
   if (stray) warn(`${stray} attendance record(s) in the last 30 days belong to no student.`);
   if (ss && ss.status === "open" && ss.end < addDays(today, -1) && !cfg.closeSession) warn(`${ss.name} ended on ${nice(ss.end)} but is still open.`);
-  if (fixes.length) say(`Repaired ${fixes.length} thing(s): ${[...new Set(fixes)].slice(0, 6).join("; ")}.`);
+  if (fixes.length) say(`Repaired ${fixes.length} thing(s): ${[...new Set(fixes)].slice(0, 6).join("; ")}.`, `Repaired ${fixes.length} thing(s).`);
   if (health.length) say(`Data health: ${health.length} item(s) need a look (see Overview → Data health).`);
 });
 
@@ -359,7 +378,7 @@ await job("Absence alerts", cfg.absenceAlerts, async () => {
     const body = `Hello ${s.name}, we haven't seen you at the pool for over ${days} days. Is everything all right? Regular practice keeps the progress going — see you at your batch (${s.batch || "any batch"})! If you need a break or a different batch, just tell the office.`;
     if (await sendOnce(`auto_absent_${s.id}_${week}`, { kind: "absent", audience: "student", uid: s.id, title: "We miss you at the pool", body })) { n++; mails.push({ to: s.email, subject: "We miss you at the pool — Dreamer Swimming Foundation", text: body }); }
   }
-  if (n) say(`Checked on ${n} student(s) absent for ${days}+ days: ${away.map((s) => s.name).slice(0, 8).join(", ")}.`);
+  if (n) say(`Checked on ${n} student(s) absent for ${days}+ days: ${away.map((s) => s.name).slice(0, 8).join(", ")}.`, `Checked on ${n} student(s) absent for ${days}+ days.`);
 });
 
 // 13. applications that stopped half-way
@@ -382,7 +401,7 @@ const headLines = (o) => Object.entries(o).filter(([, v]) => v > 0).map(([k, v])
 const nReceipts = (n) => `${n} receipt${n === 1 ? "" : "s"}`;
 await job("Weekly report", cfg.weeklyReport && new Date(today + "T12:00:00Z").getUTCDay() === 1, async () => {
   const a = addDays(today, -7), b = yesterday;
-  pays = pays || await all("payments");
+  pays = pays || await recentPayments();
   const ok = pays.filter((p) => p.status === "verified" && inRange(p, a, b)), total = ok.reduce((x, p) => x + (+p.amount || 0), 0);
   const att = await db.collection("attendance").where("day", ">=", a).where("day", "<=", b).get();
   const joined = students.filter((s) => toDate(s.approvedAt) && istDay(toDate(s.approvedAt)) >= a && istDay(toDate(s.approvedAt)) <= b);
@@ -394,7 +413,7 @@ await job("Weekly report", cfg.weeklyReport && new Date(today + "T12:00:00Z").ge
 });
 await job("Monthly accounts", cfg.monthlyReport && today.slice(8, 10) === "01", async () => {
   const b = yesterday, a = b.slice(0, 8) + "01", label = new Date(a + "T12:00:00Z").toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" });
-  pays = pays || await all("payments");
+  pays = pays || await recentPayments();
   const ok = pays.filter((p) => p.status === "verified" && inRange(p, a, b)), voided = pays.filter((p) => p.status === "void" && toDate(p.voidAt) && istDay(toDate(p.voidAt)) >= a && istDay(toDate(p.voidAt)) <= b);
   const nums = ok.map((p) => +p.billNo).filter(Boolean).sort((x, y) => x - y), total = ok.reduce((x, p) => x + (+p.amount || 0), 0);
   const upi = ok.filter((p) => p.method === "upi").reduce((x, p) => x + (+p.amount || 0), 0);
@@ -416,7 +435,7 @@ await job("Trend alerts", cfg.trendAlerts, async () => {
     trends.push(`Check-ins last 7 days: ${thisWk} (${ch >= 0 ? "+" : ""}${ch}% vs the week before)`);
     if (ch <= -30) warn(`Attendance dropped ${-ch}% this week (${thisWk} check-ins vs ${lastWk}). Check batches, weather or holidays.`);
   }
-  pays = pays || await all("payments");
+  pays = pays || await recentPayments();
   const mo = today.slice(0, 7), prevMo = addDays(mo + "-01", -1).slice(0, 7), dayN = +today.slice(8, 10);
   const sumIn = (m, uptoDay) => pays.filter((p) => p.status === "verified" && toDate(p.verifiedAt) && istDay(toDate(p.verifiedAt)).slice(0, 7) === m && +istDay(toDate(p.verifiedAt)).slice(8, 10) <= uptoDay).reduce((a, p) => a + (+p.amount || 0), 0);
   const nowSum = sumIn(mo, dayN), prevSum = sumIn(prevMo, dayN);
@@ -430,7 +449,7 @@ await job("Trend alerts", cfg.trendAlerts, async () => {
 // 16. ✨ AI insights (Google Gemini). Privacy: ONLY totals are sent — no names, phone numbers, IDs, photos or documents.
 let aiOut = null, aiNote = "";
 await job("AI insights", cfg.ai && !!process.env.GEMINI_API_KEY, async () => {
-  pays = pays || await all("payments");
+  pays = pays || await recentPayments();
   const att30 = (await db.collection("attendance").where("day", ">=", addDays(today, -30)).where("day", "<=", yesterday).get()).docs.map((d) => d.data());
   const perDay = {}; att30.forEach((a) => (perDay[a.day] = (perDay[a.day] || 0) + 1));
   const perBatch = {}; att30.forEach((a) => (perBatch[a.batch || "none"] = (perBatch[a.batch || "none"] || 0) + 1));
@@ -491,7 +510,7 @@ await job("AI insights", cfg.ai && !!process.env.GEMINI_API_KEY, async () => {
 // 17. daily summary for admins
 let summary = null;
 await job("Daily summary", cfg.dailySummary, async () => {
-  const pays = await all("payments");
+  const pays = await recentPayments();
   const att = await db.collection("attendance").where("day", "==", yesterday).get();
   summary = {
     applications: students.filter((s) => ["applied", "fee_submitted", "readmit"].includes(s.status)).length,

@@ -9,11 +9,12 @@ const FBC = CFG.firebase || {};
 const root = document.getElementById("app");
 const KIND = root ? root.dataset.portal : "";
 
-const APP_VERSION = "3.4.6";
+const APP_VERSION = "3.5.0";
 const RULES_VERSION = "v3-4";   // must match match /rulescheck/{v} in firestore.rules
 // addresses the site used before dreamerswimmingfoundation.org (printed QR posters still point there)
 const OLD_ORIGINS = ["https://raja2025-tech.github.io", "https://dreamerswimmingfoundation.github.io"];
 const CHANGELOG = [
+  ["3.5.0", "Built to last: lists load only current students and the last 13 months of payments (older ones on request), so the portal stays fast and within the free Firebase limits as years of data build up. Autopilot trims screenshots of settled payments after 90 days and keeps student names out of the public run logs."],
   ["3.4.6", "Sign-in inside other apps' browsers (QR-scanner apps, WhatsApp, Facebook): the page now says so and offers Open in Chrome / Copy link, instead of Google's “The requested action is invalid”."],
   ["3.4.0", "Batches tab: up to 20 students per batch (changeable), trainers assigned to batches, batch confirmed at approval and change requests from students. Trainer portal with QR check-in and attendance calendar; trainer attendance in the Staff tab. Packages hold only fees. Number boxes no longer change with the mouse wheel. Test payments can be cleared once before going live."],
   ["3.3.0", "3-day / 5-day batch packages with their own fees and custom batch times, driving licence as age proof, office charges (certificate, ID card re-issue, experience certificate and more) with dues for students, staff profiles with CV, joining letter, experience and relieving letters and staff ID card."],
@@ -1710,8 +1711,41 @@ async function showTab(t) {
   if (A.tab === t) warn();
 }
 const all = async (col) => (await F.getDocs(F.collection(db, col))).docs.map((d) => Object.assign({ id: d.id }, d.data()));
-async function students(force) { if (force || !A.students) A.students = await all("students"); return A.students; }
-async function payments(force) { if (force || !A.payments) A.payments = await all("payments"); return A.payments; }
+// Data that grows every year is read in parts, so the portal stays quick (and inside Firebase's free daily reads) for years:
+// - students(): current students and applicants; former (inactive / not approved) students only when asked for
+// - payments(): the last PAY_DAYS days plus everything still waiting; allPayments() when older ones are needed
+const FORMER = ["inactive", "rejected"], PAY_DAYS = 400;
+const docsOf = (r) => r.docs.map((d) => Object.assign({ id: d.id }, d.data()));
+async function students(force) {
+  if (force || !A.students) A.students = docsOf(await F.getDocs(F.query(F.collection(db, "students"), F.where("status", "not-in", FORMER))));
+  return A.students;
+}
+async function formerStudents(force) {
+  if (force || !A.former) A.former = docsOf(await F.getDocs(F.query(F.collection(db, "students"), F.where("status", "in", FORMER))));
+  return A.former;
+}
+async function allStudents(force) { const [a, b] = await Promise.all([students(force), formerStudents(force)]); return a.concat(b); }
+async function findStudent(id) {
+  const hit = (A.students || []).concat(A.former || []).find((x) => x.id === id);
+  if (hit) return hit;
+  const d = await F.getDoc(F.doc(db, "students", id)).catch(() => null);
+  return d && d.exists() ? Object.assign({ id: d.id }, d.data()) : null;
+}
+async function payments(force) {
+  if (force || !A.payments) {
+    const since = new Date(Date.now() - PAY_DAYS * 86400000), col = F.collection(db, "payments");
+    const [recent, waiting] = await Promise.all([F.getDocs(F.query(col, F.where("createdAt", ">=", since))), F.getDocs(F.query(col, F.where("status", "==", "pending")))]);
+    const m = new Map(); docsOf(recent).concat(docsOf(waiting)).forEach((x) => m.set(x.id, x));
+    A.payments = [...m.values()]; A.payAll = false;
+  }
+  return A.payments;
+}
+async function allPayments() { A.payments = await all("payments"); A.payAll = true; return A.payments; }
+// highest bill number ever used (receipt numbers are never reused)
+async function maxBill() {
+  const r = await F.getDocs(F.query(F.collection(db, "payments"), F.orderBy("billNo", "desc"), F.limit(1))).catch(() => null);
+  return r && r.docs.length ? +r.docs[0].data().billNo || 0 : 0;
+}
 const byNewest = (k) => (a, b) => (toDate(b[k]) || 0) - (toDate(a[k]) || 0);
 
 
@@ -1738,7 +1772,7 @@ async function eraseStudent(st) {
     await b.commit();
   }
   logAct("Erased student data", st.studentId || "applicant", `${atts.length} check-ins and ${certs.size} certificates deleted; ${pays.length} payment record(s) kept for accounts without the name`);
-  A.students = null; A.payments = null;
+  A.students = null; A.former = null; A.payments = null;
 }
 function wireErase(p, list, after) {
   $$("[data-erase]", p).forEach((b) => (b.onclick = async () => {
@@ -1794,7 +1828,7 @@ async function startFresh(keys, counters, out) {
     await F.setDoc(F.doc(db, "meta", "counters"), keep);
   }
   logAct("Start fresh", keys.join(", ") + (counters ? ", counters" : ""), `${total} records removed`);
-  A.students = null; A.payments = null;
+  A.students = null; A.former = null; A.payments = null;
   return total;
 }
 
@@ -2081,7 +2115,7 @@ async function approve(s, { program, pkg, batch, validTill }, verifyFee) {
     await verifyMany(pend.map((x) => x.id));
   }
   if (A.portal && A.portal.autoDeleteProof) await F.deleteDoc(F.doc(db, "proofs", s.id)).catch(() => {});
-  A.students = null;
+  A.students = null; A.former = null;
   logAct(s.status === "readmit" ? "Approved re-admission" : "Approved admission", `${s.name} (${sid})`, `${program} · ${[pkg, batch || "no batch"].filter(Boolean).join(", ")} · valid till ${validTill}`);
   return sid;
 }
@@ -2109,12 +2143,12 @@ async function viewProof(s, after) {
 }
 
 // ---------- payments
-async function tPayments(p) {
-  const [pay, fees, stl] = await Promise.all([payments(true), getFees(), students().catch(() => [])]);
+async function tPayments(p, older) {
+  const [pay, fees, stl] = await Promise.all([older || A.payAll ? allPayments() : payments(true), getFees(), students().catch(() => [])]);
   A.fees = fees;
   const pkgByUid = Object.fromEntries(stl.map((x) => [x.id, x.status === "readmit" && x.readmitPackage ? x.readmitPackage : x.package]));
   pay.sort(byNewest("createdAt"));
-  const pend = pay.filter((x) => x.status === "pending"), done = pay.filter((x) => x.status !== "pending").slice(0, 150);
+  const pend = pay.filter((x) => x.status === "pending"), done = pay.filter((x) => x.status !== "pending");
   const utrCount = {}; pay.forEach((x) => { if (x.utr) utrCount[x.utr] = (utrCount[x.utr] || 0) + 1; });
   const offFee = (x) => {
     const it = payItems(x), adm = feeFor(fees, pkgByUid[x.uid], "admission"), mon = feeFor(fees, pkgByUid[x.uid], "monthly");
@@ -2148,7 +2182,9 @@ async function tPayments(p) {
         <span class="chip-row"><button type="button" class="chip" data-range="month">This month</button><button type="button" class="chip" data-range="last">Last month</button><button type="button" class="chip" data-range="year">This year</button><button type="button" class="chip" data-range="">All</button></span>
       </div>
       <p class="list-count" id="hpSum"></p>
-      <div id="payHist">${done.map((x) => row(x, false)).join("") || `<p class="empty">No payments yet.</p>`}</div></section>`;
+      <div id="payHist">${done.map((x) => row(x, false)).join("") || `<p class="empty">No payments yet.</p>`}</div>
+      <p class="form-note" id="hpMore"></p>
+      ${A.payAll ? "" : `<div class="cta-row"><button type="button" class="btn btn-outline btn-sm" id="payOlder">Load payments older than ${Math.round(PAY_DAYS / 30)} months</button></div>`}</section>`;
   const setStatus = (ids, ok) => (ok ? verifyMany(ids) : (ids.forEach((id) => logAct("Rejected payment", id)), Promise.all(ids.map((id) => { const b = F.writeBatch(db); addHistory(b, "payments", id, pay.find((y) => y.id === id), { status: "rejected" }, "Payment rejected"); b.update(F.doc(db, "payments", id), { status: "rejected", verifiedBy: user.email, verifiedAt: F.serverTimestamp() }); return b.commit(); }))));
   $$("[data-ph]", p).forEach((b) => (b.onclick = () => { const x = pay.find((y) => y.id === b.dataset.ph); showHistory("payments", x.id, `${x.name} · ${money(x.amount)}${x.billNo ? " · Bill No. " + x.billNo : ""}`); }));
   $$("[data-void]", p).forEach((b) => (b.onclick = () => {
@@ -2166,7 +2202,7 @@ async function tPayments(p) {
       } catch (e) { formError(f, errText(e)); }
     });
   }));
-  $$("[data-rc]", p).forEach((b) => (b.onclick = () => busy(b, "…", async () => { const x = pay.find((y) => y.id === b.dataset.rc); const st = (await students()).find((y) => y.id === x.uid); await receiptPdf(x, st); }).catch((e) => toast(errText(e), "error"))));
+  $$("[data-rc]", p).forEach((b) => (b.onclick = () => busy(b, "…", async () => { const x = pay.find((y) => y.id === b.dataset.rc); const st = await findStudent(x.uid); await receiptPdf(x, st); }).catch((e) => toast(errText(e), "error"))));
   $$("[data-ok],[data-no]", p).forEach((b) => (b.onclick = async () => {
     const id = b.closest("[data-id]").dataset.id, ok = b.hasAttribute("data-ok");
     try { await busy(b, "…", () => setStatus([id], ok)); toast(ok ? "Payment verified." : "Payment rejected."); tPayments(p); }
@@ -2194,14 +2230,18 @@ async function tPayments(p) {
   if ($("#bankVerify")) $("#bankVerify").onclick = async (ev) => {
     try { await busy(ev.currentTarget, "Verifying…", () => setStatus(matched.map((x) => x.id), true)); toast(`${matched.length} matched payment${matched.length > 1 ? "s" : ""} verified.`); tPayments(p); } catch (e) { toast(errText(e), "error"); }
   };
-  const histShown = () => { const ids = new Set($$("#payHist .pay-card", p).filter((c) => !c.hidden).map((c) => c.dataset.id)); return done.filter((x) => ids.has(x.id)); };
+  const histShown = () => { const ids = new Set($$("#payHist .pay-card", p).filter((c) => c.dataset.match === "1").map((c) => c.dataset.id)); return done.filter((x) => ids.has(x.id)); };
   const drawHist = () => {
     const q = $("#hpQ").value.trim().toLowerCase(), a = $("#hpFrom").value, b = $("#hpTo").value, stt = $("#hpSt").value, m = $("#hpM").value, h = $("#hpH").value;
     let n = 0, sum = 0;
+    // totals count every matching payment; with no filter the list shows the latest 150 to stay quick
+    const filtered = !!(q || a || b || stt || m || h), CAP = 150;
     $$("#payHist .pay-card", p).forEach((c) => {
       const ok = (!q || c.textContent.toLowerCase().includes(q)) && (!a || c.dataset.day >= a) && (!b || c.dataset.day <= b) && (!stt || c.dataset.st === stt) && (!m || c.dataset.m === m) && (!h || c.dataset.heads.split("|").includes(h));
-      c.hidden = !ok; if (ok) { n++; $(".sl", c).textContent = n; if (c.dataset.st === "verified") sum += +c.dataset.amt; }
+      if (ok) { n++; $(".sl", c).textContent = n; if (c.dataset.st === "verified") sum += +c.dataset.amt; }
+      c.dataset.match = ok ? "1" : ""; c.hidden = !ok || (!filtered && n > CAP);
     });
+    $("#hpMore").textContent = !filtered && n > CAP ? `Showing the latest ${CAP} of ${n}. Search or choose dates to see the rest.` : "";
     $("#hpSum").textContent = `${plural(n, "payment")} shown · ${money(sum)} received${a || b ? ` (${a ? fmtDate(a) : "start"} – ${b ? fmtDate(b) : "today"})` : ""}`;
   };
   $$("#payFilters input, #payFilters select", p).forEach((el) => (el.oninput = drawHist));
@@ -2213,6 +2253,7 @@ async function tPayments(p) {
     $$("[data-range]", p).forEach((x) => x.classList.toggle("on", x === c)); drawHist();
   }));
   drawHist();
+  if ($("#payOlder")) $("#payOlder").onclick = (ev) => busy(ev.currentTarget, "Loading…", () => tPayments(p, true)).catch((e) => toast(errText(e), "error"));
   chargesBlock($("#chgBox"), stl, () => tPayments(p)).catch((e) => ($("#chgBox").innerHTML = `<p class="callout bad">${esc(errText(e))}</p>`));
   $("#payCsv").onclick = () => csv("payments.csv", [["Date", "Bill No.", "Student ID", "Name"].concat(HEADS, ["Total", "Method", "UTR", "Status", "Verified by"])].concat(pend.concat(histShown()).map((x) => { const it = payItems(x); return [fmtDate(x.createdAt), x.billNo || "", x.studentId, x.name].concat(HEADS.map((h) => it[h] || ""), [x.amount, x.method, x.utr || "", x.status, x.verifiedBy || ""]); })));
 }
@@ -2234,14 +2275,19 @@ async function renewStudents(list) {
     });
     await b.commit();
   }
-  logAct("Renewed students", ss.name, `${list.length} student(s)`); A.students = null;
+  logAct("Renewed students", ss.name, `${list.length} student(s)`); A.students = null; A.former = null;
 }
 
 async function tStudents(p) {
-  const st = await students(true);
+  let st = await students(true), withFormer = false;
   p.innerHTML = `${A.session ? `<p class="session-chip"><span>${esc(A.session.name)}</span> ${monthSpan(A.session.start, A.session.end)} · ${sessionOpen(A.session) ? "open" : "closed"}</p>` : ""}<div class="toolbar"><button type="button" class="btn btn-coral btn-sm" id="renewAll" hidden>Renew</button><input type="search" id="sQ" placeholder="Search name, ID or phone" aria-label="Search students"><select id="sF" aria-label="Filter by status"><option value="active">Active</option><option value="inactive">Inactive</option><option value="rejected">Not approved</option><option value="">All</option></select></div><p class="list-count" id="sCount"></p><div id="sList" class="student-list"></div>`;
-  const draw = () => {
+  const draw = async () => {
     const q = $("#sQ").value.trim().toLowerCase(), f = $("#sF").value;
+    // former students are read only when the list asks for them (Inactive, Not approved, All, or a search)
+    if (!withFormer && f !== "active") {
+      withFormer = true; $("#sCount").textContent = "Loading former students…";
+      try { st = st.concat(await formerStudents(true)); } catch (e) { toast(errText(e), "error"); }
+    }
     const list = st.filter((s) => (!f || s.status === f) && (!q || [s.name, s.studentId, s.phone].some((v) => String(v || "").toLowerCase().includes(q))))
       .sort((a, b) => String(a.name).localeCompare(b.name));
     $("#sCount").textContent = `${plural(list.length, "student")}${f ? " · " + ($("#sF").selectedOptions[0] || {}).textContent : ""} · ${st.filter((x) => x.status === "active").length} active in total`;
@@ -2262,10 +2308,10 @@ async function tStudents(p) {
 }
 
 async function openStudent(id) {
-  const st = await students(); const s = st.find((x) => x.id === id); if (!s) return;
+  const s = await findStudent(id); if (!s) return;
   const [att, pay, certs] = await Promise.all([
     F.getDocs(F.query(F.collection(db, "attendance"), F.where("uid", "==", id))).then((r) => r.docs.map((d) => d.data())).catch(() => []),
-    payments().then((x) => x.filter((y) => y.uid === id)),
+    F.getDocs(F.query(F.collection(db, "payments"), F.where("uid", "==", id))).then(docsOf).catch(() => []),
     F.getDocs(F.query(F.collection(db, "certificates"), F.where("uid", "==", id))).then((r) => r.docs.map((d) => Object.assign({ id: d.id }, d.data()))).catch(() => []),
   ]);
   const dlg = modal(`<div class="app-head">${safePhoto(s.photo) ? `<img src="${safePhoto(s.photo)}" alt="" class="avatar-lg">` : ""}<div><h3>${esc(s.name)}</h3><p>${esc(s.studentId || "No ID yet")} ${badge(s.status)}</p></div></div>
@@ -2511,7 +2557,7 @@ async function openKiosk() {
 
 // ---------- certificates
 async function tCertificates(p) {
-  const [st, certs] = await Promise.all([students(), all("certificates")]);
+  const [st, certs] = await Promise.all([allStudents(), all("certificates")]);
   A.certs = certs.sort((a, b) => b.id.localeCompare(a.id));
   const active = st.filter((s) => s.studentId).sort((a, b) => a.name.localeCompare(b.name));
   p.innerHTML = `<form class="form-card wide" id="certForm" novalidate><h3>Issue a certificate</h3><div class="form-grid">
@@ -2734,7 +2780,7 @@ async function tBatches(p) {
             }
           }
         });
-        setBatchCfg(out); A.students = null; A.roster = null;
+        setBatchCfg(out); A.students = null; A.former = null; A.roster = null;
         logAct("Changed batches", `${out.length} batches`, out.map((b) => `${b.name} max ${b.cap}${b.trainers.length ? " · " + b.trainers.map(tName).join(", ") : ""}`).join("; ").slice(0, 900));
         toast("Batches saved."); tBatches(p);
       } catch (e) { $("#bErr").textContent = errText(e); }
@@ -3556,7 +3602,7 @@ async function sessionSection(box, settingsPanel) {
         if ($("#se_valid").checked) {
           const list = st.filter((x) => x.status === "active" && x.session === ss.id && (!x.validTill || x.validTill <= oldEnd));
           for (let i = 0; i < list.length; i += 400) { const b = F.writeBatch(db); list.slice(i, i + 400).forEach((x) => b.update(F.doc(db, "students", x.id), { validTill: end, updatedAt: F.serverTimestamp() })); await b.commit(); }
-          n = list.length; A.students = null;
+          n = list.length; A.students = null; A.former = null;
         }
         await publishSite();
       });
@@ -3580,7 +3626,7 @@ async function sessionSection(box, settingsPanel) {
           act.slice(i, i + 200).forEach((x) => { bb.update(F.doc(db, "students", x.id), { status: "inactive", updatedAt: F.serverTimestamp() }); if (x.studentId) bb.set(F.doc(db, "roster", x.id), { name: x.name, studentId: x.studentId, program: x.program || "", batch: x.batch || "", status: "inactive" }); });
           await bb.commit();
         }
-        A.students = null;
+        A.students = null; A.former = null;
         await publishSite();
       });
       logAct("Closed session", ss.name, $("#sc_inact").checked ? `${act.length} student(s) set inactive` : "students unchanged"); toast(`${ss.name} closed.`); reload();
@@ -3830,7 +3876,7 @@ async function tSettings(p) {
     const upi = $("#p_upi").value.trim(), upiName = $("#p_upiname").value.trim(), bill = Math.round(+$("#s_bill").value);
     if (upi && !/^[a-zA-Z0-9._-]{2,256}@[a-zA-Z][a-zA-Z0-9]{1,63}$/.test(upi)) return formError(f, "That doesn't look like a UPI ID (for example name@okhdfcbank).");
     if (!(bill >= 1)) return formError(f, "Next bill number must be 1 or more.");
-    const usedBill = Math.max(0, ...(await payments().catch(() => [])).map((x) => +x.billNo || 0));
+    const usedBill = await maxBill();
     if (bill <= usedBill) return formError(f, `Bill No. ${usedBill} is already used. The next number must be ${usedBill + 1} or more — receipt numbers are never reused.`);
     try {
       await busy(f.querySelector("[type=submit]"), "Saving…", async () => {
