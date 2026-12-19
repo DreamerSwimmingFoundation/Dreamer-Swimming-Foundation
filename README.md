@@ -109,7 +109,7 @@ Check these in order:
 `.github/workflows/reviews.yml` runs every morning (about 6:15 AM) and updates the rating, review count and latest reviews on the website (`assets/reviews.json` and the numbers in the pages). It uses the first source that works:
 
 1. **Google Business Profile API — free and automatic (recommended).**
-   - Google Cloud (project *bdsf-website-database*) → enable **My Business Account Management API**, **My Business Business Information API** and **Google My Business API**.
+   - Google Cloud (project *bdsf-website-database*) → enable **My Business Account Management API**, **My Business Business Information API** and **Business Profile Reviews API**.
    - Apply for API access with Google's *Business Profile APIs access request* form (use the Google account that owns the Business Profile; approval takes a few days — until then the quota is 0).
    - APIs & Services → OAuth consent screen → publish the app (**In production**), otherwise the token stops working after 7 days.
    - Credentials → Create OAuth client ID → *Web application*, redirect URI `https://developers.google.com/oauthplayground`.

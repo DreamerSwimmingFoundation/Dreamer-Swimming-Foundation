@@ -23,10 +23,10 @@ async function fromBusinessProfile() {
   if (!tk.access_token) throw new Error(`sign-in failed (${tk.error || "no token"}${tk.error === "invalid_grant" ? " — make a new GBP_REFRESH_TOKEN; set the OAuth consent screen to “In production” so it doesn't expire after 7 days" : ""})`);
   const get = async (url) => {
     const r = await fetch(url, { headers: { Authorization: "Bearer " + tk.access_token } }); const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(`${r.status} ${(j.error && j.error.message) || r.statusText}${r.status === 429 || /quota/i.test(JSON.stringify(j)) ? " — Business Profile API access is not approved yet (quota 0). Apply with Google's access request form." : ""}${r.status === 403 && /not been used|disabled/i.test(JSON.stringify(j)) ? " — enable the three Business Profile APIs in Google Cloud." : ""}`);
+    if (!r.ok) throw new Error(`${r.status} ${(j.error && j.error.message) || r.statusText}${r.status === 429 || /quota/i.test(JSON.stringify(j)) ? " — Business Profile API access is not approved yet (quota 0). Apply with Google's access request form." : ""}${r.status === 403 && /not been used|disabled/i.test(JSON.stringify(j)) ? " — enable the Business Profile APIs (Account Management, Business Information, Business Profile Reviews) in Google Cloud." : ""}`);
     return j;
   };
-  let loc = env.GBP_LOCATION || ""; // "accounts/123/locations/456" (optional — found automatically)
+  let loc = env.GBP_LOCATION || ""; // "accounts/123/locations/456" or "locations/456" (optional — found automatically)
   if (!loc) {
     const acc = await get("https://mybusinessaccountmanagement.googleapis.com/v1/accounts");
     for (const a of acc.accounts || []) {
@@ -36,15 +36,24 @@ async function fromBusinessProfile() {
     }
     if (!loc) throw new Error("no business found in this Google account — sign in with the account that owns/manages the Business Profile");
   }
-  const j = await get(`https://mybusiness.googleapis.com/v4/${loc}/reviews?pageSize=50&orderBy=updateTime%20desc`);
   const STARS = { ONE: 1, TWO: 2, THREE: 3, FOUR: 4, FIVE: 5 };
+  const toReview = (r) => ({ author: (r.reviewer || {}).isAnonymous ? "Google user" : (r.reviewer || {}).displayName || "Google user", authorUrl: "",
+    photo: (r.reviewer || {}).profilePhotoUri || (r.reviewer || {}).profilePhotoUrl || "", rating: typeof r.starRating === "number" ? r.starRating : STARS[r.starRating] || 0,
+    text: clean(r.comment), when: "", time: r.createTime || "", url: "" });
+  // New Business Profile Reviews API (v1alpha, “Business Profile Reviews API” in the API Library); the older v4.9 method is the fallback.
+  const short = loc.replace(/^accounts\/[^/]+\//, "");
+  try {
+    const R = "https://businessprofilereviews.googleapis.com/v1alpha/";
+    const [sum, list] = await Promise.all([get(`${R}${short}/reviewSummary`), get(`${R}${short}/reviews?pageSize=50&orderBy=updateTime%20desc`)]);
+    if (!(sum.averageRating > 0)) throw new Error("Google returned no rating");
+    return { source: "Business Profile", rating: sum.averageRating, count: sum.reviewCount || list.totalSize || 0, reviews: (list.reviews || []).map(toReview) };
+  } catch (e) {
+    console.log("reviews: Business Profile Reviews API —", e.message, "— trying the older reviews method");
+    if (!/^accounts\//.test(loc)) throw e;
+  }
+  const j = await get(`https://mybusiness.googleapis.com/v4/${loc}/reviews?pageSize=50&orderBy=updateTime%20desc`);
   if (!(j.averageRating > 0)) throw new Error("Google returned no rating");
-  return {
-    source: "Business Profile",
-    rating: j.averageRating, count: j.totalReviewCount || 0,
-    reviews: (j.reviews || []).map((r) => ({ author: (r.reviewer || {}).isAnonymous ? "Google user" : (r.reviewer || {}).displayName || "Google user", authorUrl: "",
-      photo: (r.reviewer || {}).profilePhotoUrl || "", rating: STARS[r.starRating] || 0, text: clean(r.comment), when: "", time: r.createTime || "", url: "" })),
-  };
+  return { source: "Business Profile", rating: j.averageRating, count: j.totalReviewCount || 0, reviews: (j.reviews || []).map(toReview) };
 }
 
 // ---------- 2. Places API (New) (needs billing)
