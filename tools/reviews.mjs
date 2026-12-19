@@ -13,7 +13,12 @@ const old = existsSync(JSON_PATH) ? JSON.parse(readFileSync(JSON_PATH, "utf8")) 
 const api = async (url, opt = {}, fields) => {
   const r = await fetch(url, Object.assign({}, opt, { headers: Object.assign({ "X-Goog-Api-Key": KEY, "X-Goog-FieldMask": fields, "Content-Type": "application/json" }, opt.headers || {}) }));
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(`Places API ${r.status}: ${(j.error && j.error.message) || r.statusText}`);
+  const HINT = {
+    403: "Check the API key in Google Cloud → Credentials: Application restrictions = None (not Websites/IP), API restrictions = only “Places API (New)”, and “Places API (New)” is ENABLED with billing linked in the SAME project as the key.",
+    400: "The API key or GOOGLE_PLACE_ID secret looks wrong. Copy the key again, and the Place ID (starts with ChIJ…) from Google's Place ID Finder.",
+    404: "GOOGLE_PLACE_ID was not found. Copy it again from Google's Place ID Finder, or delete that secret to find the business by name.",
+  };
+  if (!r.ok) throw new Error(`Places API ${r.status}: ${(j.error && j.error.message) || r.statusText}${HINT[r.status] ? "\n→ " + HINT[r.status] : ""}`);
   return j;
 };
 
