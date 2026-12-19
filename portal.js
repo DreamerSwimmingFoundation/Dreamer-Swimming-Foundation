@@ -9,11 +9,12 @@ const FBC = CFG.firebase || {};
 const root = document.getElementById("app");
 const KIND = root ? root.dataset.portal : "";
 
-const APP_VERSION = "3.5.5";
+const APP_VERSION = "3.6.0";
 const RULES_VERSION = "v3-5";   // must match match /rulescheck/{v} in firestore.rules
 // addresses the site used before dreamerswimmingfoundation.org (printed QR posters still point there)
 const OLD_ORIGINS = ["https://raja2025-tech.github.io", "https://dreamerswimmingfoundation.github.io"];
 const CHANGELOG = [
+  ["3.6.0", "New designs: staff ID card in the same style as the Membership Card, a more formal certificate (top colour line kept, gold seal, Director signature), the student data report on the official letterhead, and a blank A4 letterhead PDF in Settings → Website."],
   ["3.5.5", "Small fixes in downloads: a table heading in “My data” no longer sits alone at the bottom of a page; certificates always show their heading."],
   ["3.5.4", "Fee head spelled “Swimmer Development Fund” on receipts, dues and payment forms (older receipts show the new spelling too)."],
   ["3.5.3", "Student ID is now the Membership Card, same layout as the printed card (name, guardian, address, date of birth, admission date, roll no., time, section, renewal date). “Rs. 30/-” removed from the admission form. Director’s signature line is black on every card, form, receipt, letter and certificate."],
@@ -1077,10 +1078,38 @@ function pdfTitle(doc, x1, x2, y) {
   doc.setFont("times", "bold"); doc.setFontSize(20);
   doc.setFontSize(20 * (x2 - x1) / doc.getTextWidth(ORG.name)); doc.text(ORG.name, x1, y);
 }
-async function pdfLogo(doc, x, y, w, h) {
+async function pdfLogo(doc, x, y, w, h, lw = 0.9) {
   const logo = await imgToDataUrl("assets/dsf-logo.png").catch(() => null);
-  doc.setDrawColor(40, 40, 40); doc.setLineWidth(0.9); doc.rect(x, y, w, h);
+  doc.setDrawColor(40, 40, 40); doc.setLineWidth(lw); doc.rect(x, y, w, h);
   if (logo) { const lh = h - 4, lw = Math.min(w - 4, lh * 240 / 145); doc.addImage(logo, "PNG", x + (w - lw) / 2, y + 2, lw, lh); }
+}
+// Office letterhead used on letters, the blank letterhead and the data report (A4 portrait). Returns the y below the rules.
+async function pdfLetterhead(doc, k = 1) {
+  const K = [25, 25, 25], INK = [16, 42, 120], L = 56 * k, R = 539 * k, C = 297.6 * k;
+  await pdfLogo(doc, L, 40 * k, 74 * k, 45 * k, 0.9 * k);
+  doc.setTextColor(...K); pdfTitle(doc, L + 88 * k, R, 62 * k);
+  doc.setFont("helvetica", "bold"); doc.setFontSize(8); doc.text(ORG.aff, (L + 88 * k + R) / 2, 76 * k, { align: "center" });
+  doc.setFont("helvetica", "normal"); doc.setFontSize(8.6); doc.text(`${ORG.addr1}, ${ORG.addr2}`, C, 100 * k, { align: "center" });
+  doc.setFont("helvetica", "bold"); doc.setFontSize(8.2); doc.text(ORG.cin, C, 112 * k, { align: "center" });
+  doc.setFont("helvetica", "normal"); doc.setFontSize(7.8); doc.text(ORG.contact + "   |   Phone: +91 87772 92030", C, 123 * k, { align: "center" });
+  doc.setDrawColor(...INK); doc.setLineWidth(1.6 * k); doc.line(L, 132 * k, R, 132 * k); doc.setLineWidth(0.5 * k); doc.line(L, 135 * k, R, 135 * k);
+  doc.setTextColor(...K); doc.setDrawColor(...K);
+  return 135 * k;
+}
+// thin navy rule and contact line at the foot of the page (letterhead pages)
+function pdfLetterFoot(doc, k = 1) {
+  const INK = [16, 42, 120];
+  doc.setDrawColor(...INK); doc.setLineWidth(0.5 * k); doc.line(56 * k, 800 * k, 539 * k, 800 * k);
+  doc.setFont("helvetica", "normal"); doc.setFontSize(7.4); doc.setTextColor(90, 90, 90);
+  doc.text(`${ORG.web}   |   ${ORG.mail}   |   +91 87772 92030 / 94328 40524`, 297.6 * k, 812 * k, { align: "center" });
+  doc.setTextColor(25, 25, 25);
+}
+async function blankLetterheadPdf() {
+  const J = await pdfKit(), doc = new J({ unit: "pt", format: "a4" });
+  await pdfLetterhead(doc); pdfLetterFoot(doc);
+  doc.setFont("helvetica", "normal"); doc.setFontSize(10); doc.setTextColor(25, 25, 25);
+  doc.text("Ref. No.: ____________________", 56, 160); doc.text("Date: ________________", 539, 160, { align: "right" });
+  doc.save("dsf-letterhead.pdf");
 }
 const serialOf = (sid) => (/-(\d+)$/.exec(sid || "") || [])[1] ? String(+/-(\d+)$/.exec(sid)[1]) : "";
 function admissionBill(pays) {
@@ -1247,67 +1276,85 @@ async function imgToDataUrl(src, type = "image/png") {
 async function myDataPdf(me, att, pay, certs) {
   if (!window.jspdf) await loadScript(JSPDF_URL);
   const doc = new window.jspdf.jsPDF({ unit: "mm", format: "a4" });
-  const W = 210, M = 16, NAVY = [4, 34, 46], TEAL = [11, 110, 130], GREY = [90, 110, 116];
+  const k = 25.4 / 72, W = 210, M = 56 * k, R = W - M, INK = [16, 42, 120], K = [25, 25, 25], GREY = [95, 95, 95];
   const txt = (v) => String(v == null || v === "" ? "-" : v).replace(/₹/g, "Rs. ").replace(/[–—]/g, "-").replace(/−/g, "-");
-  const STATUS = { active: "Active", inactive: "Inactive", applied: "Application received", fee_submitted: "Fee submitted", rejected: "Not approved", pending: "Awaiting check", verified: "Verified", valid: "Valid", revoked: "Revoked" };
+  const STATUS = { active: "Active", inactive: "Inactive", applied: "Application received", fee_submitted: "Fee submitted", rejected: "Not approved", pending: "Awaiting check", verified: "Verified", valid: "Valid", revoked: "Revoked", void: "Cancelled" };
   const st = (v) => STATUS[v] || v;
   let y = 0;
-  const header = () => {
-    doc.setFillColor(...NAVY); doc.rect(0, 0, W, 30, "F");
-    doc.setTextColor(255, 255, 255); doc.setFont("helvetica", "bold"); doc.setFontSize(15); doc.text("Dreamer Swimming Foundation", M + 26, 13);
-    doc.setFont("helvetica", "normal"); doc.setFontSize(10); doc.text("My data - personal record", M + 26, 20);
-    doc.setFontSize(7.5); doc.text(ORG.contact, M + 26, 26);
-    if (header.logo) { doc.setFillColor(255, 255, 255); doc.roundedRect(M, 6, 22, 16, 2, 2, "F"); doc.addImage(header.logo, "PNG", M + 1.5, 8, 19, 11.5); }
-    y = 40; doc.setTextColor(...NAVY);
+  // page 1: full letterhead; later pages: a slim running head
+  const runHead = () => {
+    doc.setFont("times", "bold"); doc.setFontSize(12); doc.setTextColor(...K); doc.text(ORG.name, M, 16);
+    doc.setFont("helvetica", "normal"); doc.setFontSize(8.5); doc.setTextColor(...GREY); doc.text(`Student data report · ${txt(me.name)} · ${txt(me.studentId)}`, R, 16, { align: "right" });
+    doc.setDrawColor(...INK); doc.setLineWidth(0.5); doc.line(M, 19, R, 19); doc.setLineWidth(0.18); doc.line(M, 20, R, 20);
+    y = 30;
   };
-  header.logo = await imgToDataUrl("assets/dsf-logo.png").catch(() => null);
-  const ensure = (h) => { if (y + h > 280) { doc.addPage(); header(); } };
-  const section = (title) => { ensure(36); y += 4; doc.setFont("helvetica", "bold"); doc.setFontSize(12); doc.setTextColor(...TEAL); doc.text(title, M, y); y += 2; doc.setDrawColor(47, 217, 196); doc.setLineWidth(0.6); doc.line(M, y, W - M, y); y += 6; doc.setTextColor(...NAVY); };
+  const ensure = (h) => { if (y + h > 278) { doc.addPage(); runHead(); } };
+  const section = (title) => {
+    ensure(30); y += 3;
+    doc.setFillColor(...INK); doc.rect(M, y - 4.6, 2.2, 6.4, "F");
+    doc.setFont("helvetica", "bold"); doc.setFontSize(11.5); doc.setTextColor(...INK); doc.text(title.toUpperCase(), M + 4.5, y);
+    y += 2.6; doc.setDrawColor(...INK); doc.setLineWidth(0.3); doc.line(M, y, R, y); y += 6; doc.setTextColor(...K);
+  };
   const table = (cols, rows, widths) => {
-    const line = (cells, bold) => {
-      doc.setFont("helvetica", bold ? "bold" : "normal"); doc.setFontSize(9);
-      const wrapped = cells.map((c, i) => doc.splitTextToSize(txt(c), widths[i] - 2));
-      const h = Math.max(...wrapped.map((w) => w.length)) * 4.2 + 2;
-      ensure(bold ? h + 14 : h); let x = M;   // a header row never sits alone at the bottom of a page
-      wrapped.forEach((w, i) => { doc.text(w, x, y); x += widths[i]; });
-      y += h; if (!bold) { doc.setDrawColor(225, 235, 236); doc.setLineWidth(0.2); doc.line(M, y - 2.5, W - M, y - 2.5); }
+    const tw = widths.reduce((a, b) => a + b, 0);
+    const line = (cells, head, shade) => {
+      doc.setFont("helvetica", head ? "bold" : "normal"); doc.setFontSize(9);
+      const wrapped = cells.map((c, i) => doc.splitTextToSize(txt(c), widths[i] - 3));
+      const h = Math.max(...wrapped.map((w) => w.length)) * 4.2 + 2.6;
+      ensure(head ? h + 14 : h);   // a header row never sits alone at the bottom of a page
+      if (head) { doc.setFillColor(232, 236, 248); doc.rect(M, y - 4.4, tw, h, "F"); doc.setTextColor(...INK); }
+      else if (shade) { doc.setFillColor(248, 249, 252); doc.rect(M, y - 4.4, tw, h, "F"); doc.setTextColor(...K); }
+      else doc.setTextColor(...K);
+      let x = M + 1.5; wrapped.forEach((w, i) => { doc.text(w, x, y); x += widths[i]; });
+      y += h; doc.setDrawColor(210, 214, 226); doc.setLineWidth(0.15); doc.line(M, y - 4.4, M + tw, y - 4.4);
     };
-    doc.setTextColor(...GREY); line(cols, true); doc.setTextColor(...NAVY);
-    if (!rows.length) { doc.setFont("helvetica", "italic"); doc.setFontSize(9); doc.text("None", M, y); y += 6; return; }
-    rows.forEach((r) => line(r, false));
+    line(cols, true);
+    if (!rows.length) { doc.setFont("helvetica", "italic"); doc.setFontSize(9); doc.setTextColor(...GREY); doc.text("None yet", M + 1.5, y); y += 6; return; }
+    rows.forEach((r, n) => line(r, false, n % 2));
   };
-  header();
-  doc.setFont("helvetica", "normal"); doc.setFontSize(9); doc.setTextColor(...GREY);
-  doc.text(`Generated on ${fmtDate(new Date())} at ${fmtTime(new Date())} for ${txt(user.email)}`, M, y); y += 4;
+  y = await pdfLetterhead(doc, k) + 9;
+  doc.setFont("helvetica", "normal"); doc.setFontSize(9.5); doc.setTextColor(...K);
+  doc.text(`Ref.: ${txt(me.studentId)}`, M, y); doc.text(`Date: ${fmtDate(new Date())}`, R, y, { align: "right" }); y += 11;
+  const title = "STUDENT DATA REPORT";
+  doc.setFont("helvetica", "bold"); doc.setFontSize(13); doc.text(title, W / 2, y, { align: "center" });
+  const tw0 = doc.getTextWidth(title); doc.setLineWidth(0.3); doc.setDrawColor(...K); doc.line(W / 2 - tw0 / 2, y + 1.2, W / 2 + tw0 / 2, y + 1.2); y += 6;
+  doc.setFont("helvetica", "normal"); doc.setFontSize(8.5); doc.setTextColor(...GREY);
+  doc.text(`Generated on ${fmtDate(new Date())} at ${fmtTime(new Date())} for ${txt(user.email)}`, W / 2, y, { align: "center" }); y += 6;
   section("Student profile");
   const top = y;
   const fields = [["Name", me.name], ["Student ID", me.studentId], ["Status", st(me.status)], ["Program", me.program], ["Package", me.package], ["Batch", me.batch], ["Valid till", me.validTill && fmtDate(me.validTill)],
     ["Date of birth", fmtDate(me.dob)], ["Sex", me.gender], ["Novice / Swimmer", me.level], ["Mobile", me.phone], ["Emergency contact", me.emergency], ["Father / guardian", me.guardian], ["Mother", me.mother], ["Parents' occupation", me.occupation],
     ["P.O. / P.S.", [me.po, me.ps].filter(Boolean).join(" / ")], ["Dist. / Pin", [me.dist, me.pin].filter(Boolean).join(" - ")], ["Height / weight", [me.height && me.height + " cm", me.weight && me.weight + " kg"].filter(Boolean).join(" / ")], ["Age proof", me.proofType],
     ["Guardian consent", me.guardianConsent ? "Given" : "-"], ["Blood group", me.blood], ["Address", me.address], ["Email", me.email], ["Applied on", fmtDate(me.createdAt)]];
-  fields.forEach(([k, v]) => {
-    doc.setFont("helvetica", "bold"); doc.setFontSize(9); doc.setTextColor(...GREY); doc.text(k, M, y);
-    doc.setFont("helvetica", "normal"); doc.setTextColor(...NAVY);
-    const w = doc.splitTextToSize(txt(v), 95); doc.text(w, M + 42, y); y += w.length * 4.6 + 1;
+  fields.forEach(([key, v], n) => {
+    const w = doc.splitTextToSize(txt(v), 82), h = w.length * 4.4 + 1.6;
+    if (n % 2) { doc.setFillColor(248, 249, 252); doc.rect(M, y - 4, 128, h, "F"); }
+    doc.setFont("helvetica", "bold"); doc.setFontSize(9); doc.setTextColor(...INK); doc.text(key, M + 1.5, y);
+    doc.setFont("helvetica", "normal"); doc.setTextColor(...K); doc.text(w, M + 44, y); y += h;
   });
-  const ph = safePhoto(me.photo);
-  if (ph) { doc.addImage(ph, "JPEG", W - M - 34, top - 2, 34, 42.5); doc.setFontSize(8); doc.setTextColor(...GREY); doc.text("Photo on file", W - M - 34, top + 45); }
-  y = Math.max(y, top + 50);
-  section(`Attendance (${att.length} days)`);
-  table(["Date", "Time", "How"], att.slice().sort((a, b) => b.day.localeCompare(a.day)).map((a) => [fmtDate(a.day), fmtTime(a.at), a.method === "qr" ? "QR check-in" : "Marked by staff"]), [60, 50, 68]);
+  const ph = safePhoto(me.photo), bx = R - 34;
+  doc.setDrawColor(...INK); doc.setLineWidth(0.4); doc.rect(bx, top - 4, 34, 42.5);
+  if (ph) doc.addImage(ph, "JPEG", bx + 0.8, top - 3.2, 32.4, 40.9);
+  else { doc.setFontSize(8); doc.setTextColor(...GREY); doc.text("Photo", bx + 17, top + 17, { align: "center" }); }
+  doc.setFontSize(7.5); doc.setTextColor(...GREY); doc.text("Photo on file", bx + 17, top + 43, { align: "center" });
+  y = Math.max(y, top + 48);
+  section(`Attendance (${att.length} day${att.length === 1 ? "" : "s"})`);
+  table(["Date", "Time", "How"], att.slice().sort((a, b) => b.day.localeCompare(a.day)).map((a) => [fmtDate(a.day), fmtTime(a.at), a.method === "qr" ? "QR check-in" : "Marked by staff"]), [56, 46, R - M - 102]);
   section("Payments");
   table(["Date", "For", "Amount", "Method", "Status"], pay.slice().sort((a, b) => (toDate(b.createdAt) || 0) - (toDate(a.createdAt) || 0)).map((p) =>
-    [fmtDate(p.createdAt), p.purpose + (p.billNo ? " (Bill " + p.billNo + ")" : ""), "Rs. " + Number(p.amount || 0).toLocaleString("en-IN"), p.method === "upi" ? "UPI " + (p.utr || "") : "Cash", st(p.status)]), [28, 50, 26, 46, 28]);
+    [fmtDate(p.createdAt), p.purpose + (p.billNo ? " (Bill " + p.billNo + ")" : ""), "Rs. " + Number(p.amount || 0).toLocaleString("en-IN"), p.method === "upi" ? "UPI " + (p.utr || "") : "Cash", st(p.status)]), [26, 52, 24, 42, R - M - 144]);
   section("Certificates");
-  table(["Number", "Certificate", "Issued", "Status"], certs.map((c) => [c.id, `${c.heading || (CERT_KINDS[c.kind] || {}).heading || "Certificate"}: ${c.title}`, fmtDate(c.issuedOn), st(c.status)]), [40, 90, 28, 20]);
+  table(["Number", "Certificate", "Issued", "Status"], certs.map((c) => [c.id, `${c.heading || (CERT_KINDS[c.kind] || {}).heading || "Certificate"}: ${c.title}`, fmtDate(c.issuedOn), st(c.status)]), [44, 80, 26, R - M - 150]);
   section("How we use this data");
-  doc.setFont("helvetica", "normal"); doc.setFontSize(9);
-  const note = doc.splitTextToSize(`We use these details only to run your training: admission, fees, attendance, certificates and emergencies. Trainers see only your name, student ID, program, batch and attendance. Location is checked only when you scan the check-in QR, and a check-in is saved only when you are within ${CHECKIN_RADIUS_M} m of the pool. Full policy: ` + new URL("privacy", location.href).href, W - 2 * M);
+  doc.setFont("helvetica", "normal"); doc.setFontSize(9); doc.setTextColor(...K);
+  const note = doc.splitTextToSize(`We use these details only to run your training: admission, fees, attendance, certificates and emergencies. Trainers see only your name, student ID, program, batch and attendance. Location is checked only when you scan the check-in QR, and a check-in is saved only when you are within ${CHECKIN_RADIUS_M} m of the pool. Full policy: ` + new URL("privacy", location.href).href, R - M);
   ensure(note.length * 4.6); doc.text(note, M, y); y += note.length * 4.6;
   const n = doc.getNumberOfPages();
   for (let i = 1; i <= n; i++) {
-    doc.setPage(i); doc.setFontSize(8); doc.setTextColor(...GREY);
-    doc.text("Contains personal information - keep it private.", M, 290); doc.text(`Page ${i} of ${n}`, W - M, 290, { align: "right" });
+    doc.setPage(i);
+    doc.setDrawColor(...INK); doc.setLineWidth(0.18); doc.line(M, 283, R, 283);
+    doc.setFont("helvetica", "normal"); doc.setFontSize(7.5); doc.setTextColor(...GREY);
+    doc.text("Computer-generated record · contains personal information, keep it private.", M, 288); doc.text(`Page ${i} of ${n}`, R, 288, { align: "right" });
   }
   doc.save(`my-data-${me.studentId || "dsf"}.pdf`);
 }
@@ -1515,40 +1562,34 @@ function rr(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w
 function fitText(g, text, maxW, size, weight, family) {
   let s = size; do { g.font = `${weight} ${s}px ${family}`; s -= 2; } while (g.measureText(text).width > maxW && s > 14);
 }
-// Student ID = the printed MEMBERSHIP CARD (same layout as the office's card), filled in.
+// Cards follow the office's printed MEMBERSHIP CARD: yellow top with a wave, logo, red title pill, address, photo,
+// dotted fields filled in, phone numbers in red and the Director's signature line in black.
 const ID_W = 1232, ID_H = 963, ID_PRINT = "95mm 74.3mm";
-function drawIdCard(cv, st, logo, photo) {
+function drawDsfCard(cv, logo, photo, pill, rows) {
   cv.width = ID_W; cv.height = ID_H;
   const g = cv.getContext("2d"), W = ID_W, H = ID_H, SANS = "Arial, Helvetica, sans-serif", NAVY = "#25348C", INKV = "#0A0A0A";
   g.save(); rr(g, 0, 0, W, H, 26); g.clip();
-  // background: pale mint, yellow top with a wave
   g.fillStyle = "#E4F2EC"; g.fillRect(0, 0, W, H);
   const yg = g.createLinearGradient(0, 0, 0, 420); yg.addColorStop(0, "#F3EAA6"); yg.addColorStop(1, "#EADB72");
   g.fillStyle = yg; g.beginPath(); g.moveTo(0, 0); g.lineTo(W, 0); g.lineTo(W, 412);
   g.bezierCurveTo(900, 392, 560, 318, 300, 352); g.bezierCurveTo(160, 370, 60, 380, 0, 382); g.closePath(); g.fill();
-  // logo box
   g.fillStyle = "#fff"; g.fillRect(48, 45, 130, 78); g.strokeStyle = "#2F6FB5"; g.lineWidth = 4; g.strokeRect(48, 45, 130, 78);
-  if (logo) { const lw = 112, lh = Math.min(66, (lw * logo.naturalHeight) / logo.naturalWidth), w2 = (lh * logo.naturalWidth) / logo.naturalHeight; g.drawImage(logo, 113 - w2 / 2, 84 - lh / 2, w2, lh); }
-  // MEMBERSHIP CARD pill
+  if (logo) { const lh = Math.min(66, (112 * logo.naturalHeight) / logo.naturalWidth), w2 = (lh * logo.naturalWidth) / logo.naturalHeight; g.drawImage(logo, 113 - w2 / 2, 84 - lh / 2, w2, lh); }
   g.fillStyle = "#22307A"; rr(g, 388, 58, 446, 56, 14); g.fill();
   g.fillStyle = "#C8202F"; rr(g, 380, 50, 446, 56, 14); g.fill();
   g.strokeStyle = "#fff"; g.lineWidth = 3; rr(g, 386, 56, 434, 44, 10); g.stroke();
-  g.fillStyle = "#fff"; g.textAlign = "center"; g.textBaseline = "alphabetic";
-  g.font = `700 40px ${SANS}`; const mc = "MEMBERSHIP CARD", mw = g.measureText(mc).width;
-  g.save(); g.translate(603, 93); g.scale(Math.min(1, 400 / mw), 1); g.fillText(mc, 0, 0); g.restore();
-  // name of the foundation (condensed bold)
+  g.fillStyle = "#fff"; g.textAlign = "center"; g.font = `700 40px ${SANS}`; const mw = g.measureText(pill).width;
+  g.save(); g.translate(603, 93); g.scale(Math.min(1, 400 / mw), 1); g.fillText(pill, 0, 0); g.restore();
   g.font = `900 54px ${SANS}`; g.fillStyle = NAVY; const tn = "DREAMER SWIMMING FOUNDATION", tw = g.measureText(tn).width;
   g.save(); g.translate(585, 168); g.scale(Math.min(1, 700 / tw), 1); g.fillText(tn, 0, 0); g.restore();
   g.fillStyle = "#151515"; g.font = `400 34px ${SANS}`;
   ["Barrackpur Road, (Singha Garh)", "P.O. : Nabapally, P.S. : Barasat", "Dist. : 24 Pgs. (N), Kolkata - 700 126"].forEach((t, k) => g.fillText(t, 585, 214 + k * 44));
   g.fillStyle = "#2E1F5E"; g.font = `700 36px ${SANS}`; g.fillText("CIN : U85300WB2022NPL257843", 585, 346);
   g.textAlign = "left";
-  // photo
   const px = 968, py = 52, pw = 198, ph = 262;
   g.fillStyle = "#fff"; g.fillRect(px, py, pw, ph);
   if (photo) { g.save(); g.beginPath(); g.rect(px + 4, py + 4, pw - 8, ph - 8); g.clip(); const r = Math.max((pw - 8) / photo.width, (ph - 8) / photo.height); g.drawImage(photo, px + pw / 2 - (photo.width * r) / 2, py + ph / 2 - (photo.height * r) / 2, photo.width * r, photo.height * r); g.restore(); }
   g.strokeStyle = "rgba(0,0,0,0.25)"; g.lineWidth = 1.5; g.strokeRect(px, py, pw, ph);
-  // fields: navy label, dotted line, value written on it
   const dots = (x1, x2, y) => { g.fillStyle = NAVY; for (let x = x1; x < x2; x += 9) g.fillRect(x, y - 2, 2.6, 2.6); };
   const field = (label, value, x, y, x2) => {
     g.font = `400 33px ${SANS}`; g.fillStyle = NAVY; let lx = x;
@@ -1557,45 +1598,75 @@ function drawIdCard(cv, st, logo, photo) {
     let fs = 30; do { g.font = `700 ${fs}px ${SANS}`; fs -= 1; } while (g.measureText(v).width > x2 - lx - 8 && fs > 16);
     g.fillStyle = INKV; g.fillText(v, lx + 6, y - 9);
   };
-  const addr = [st.address, st.po && "P.O. " + st.po, st.ps && "P.S. " + st.ps, st.dist, st.pin].filter(Boolean).join(", ").toUpperCase();
-  g.font = `700 30px ${SANS}`; let a1 = addr, a2 = "";
-  if (g.measureText(addr).width > 930) { const w = addr.split(" "); a1 = ""; while (w.length && g.measureText((a1 + " " + w[0]).trim()).width <= 930) a1 = (a1 + " " + w.shift()).trim(); a2 = w.join(" "); }
-  const R = 1158, C2 = 557;
-  field("Name", (st.name || "").toUpperCase(), 48, 448, R);
-  field("Guardian's Name", st.guardian, 48, 505, R);
-  field("Address", a1, 48, 562, R);
-  field("", a2, 48, 620, R);
-  field("Date of Birth", st.dob ? fmtDate(st.dob) : "", 48, 678, C2 - 10); field("Date of Admission", st.approvedAt || st.createdAt ? fmtDate(st.approvedAt || st.createdAt) : "", C2, 678, R);
-  field("Roll No.", st.studentId, 48, 736, C2 - 10); field("Time", st.batch, C2, 736, R);
-  field("Section", [st.program, st.package].filter(Boolean).join(" · "), 48, 794, C2 - 10); field("Renewal Dt.", st.validTill ? fmtDate(st.validTill) : "", C2, 794, R);
-  // phone (red) and the Director's signature line (black)
+  // rows: [[label, value], [label, value]?] — one or two fields per line; an "address" row wraps onto the next line
+  const R = 1158, C2 = 557; let y = 448;
+  for (const row of rows) {
+    if (row.address !== undefined) {
+      g.font = `700 30px ${SANS}`; const a = String(row.address || "").toUpperCase(); let a1 = a, a2 = "";
+      if (g.measureText(a).width > 930) { const w = a.split(" "); a1 = ""; while (w.length && g.measureText((a1 + " " + w[0]).trim()).width <= 930) a1 = (a1 + " " + w.shift()).trim(); a2 = w.join(" "); }
+      field(row.label, a1, 48, y, R); y += 58; field("", a2, 48, y, R); y += 58; continue;
+    }
+    if (row.length === 1) field(row[0][0], row[0][1], 48, y, R);
+    else { field(row[0][0], row[0][1], 48, y, C2 - 10); field(row[1][0], row[1][1], C2, y, R); }
+    y += 58;
+  }
   g.fillStyle = "#A3262A"; g.font = `400 33px ${SANS}`; g.fillText("Phone : 8777292030", 44, 868); g.fillText("9432840524", 164, 910);
   g.fillStyle = "#000"; g.fillRect(840, 880, 316, 4);
   g.font = `400 33px ${SANS}`; g.textAlign = "center"; g.fillText("Director", 998, 922); g.textAlign = "left";
   g.restore();
 }
+// Student ID = the MEMBERSHIP CARD
+function drawIdCard(cv, st, logo, photo) {
+  drawDsfCard(cv, logo, photo, "MEMBERSHIP CARD", [
+    [["Name", (st.name || "").toUpperCase()]],
+    [["Guardian's Name", st.guardian]],
+    { label: "Address", address: [st.address, st.po && "P.O. " + st.po, st.ps && "P.S. " + st.ps, st.dist, st.pin].filter(Boolean).join(", ") },
+    [["Date of Birth", st.dob ? fmtDate(st.dob) : ""], ["Date of Admission", st.approvedAt || st.createdAt ? fmtDate(st.approvedAt || st.createdAt) : ""]],
+    [["Roll No.", st.studentId], ["Time", st.batch]],
+    [["Section", [st.program, st.package].filter(Boolean).join(" · ")], ["Renewal Dt.", st.validTill ? fmtDate(st.validTill) : ""]],
+  ]);
+}
 
 async function downloadCertificate(c) {
   const cv = document.createElement("canvas"); cv.width = 2000; cv.height = 1414;
   const g = cv.getContext("2d"), W = cv.width, H = cv.height, SERIF = "Georgia, 'Times New Roman', serif", F1 = "Inter, Arial, sans-serif";
-  g.fillStyle = "#FBFEFD"; g.fillRect(0, 0, W, H);
-  g.strokeStyle = "#04222E"; g.lineWidth = 14; g.strokeRect(50, 50, W - 100, H - 100);
-  g.strokeStyle = "#2FD9C4"; g.lineWidth = 4; g.strokeRect(80, 80, W - 160, H - 160);
+  const NAVY = "#1E2B6E", GOLD = "#B8912F", INK = "#1A1A1A";
+  // paper and frame: navy outer border, gold inner rule, corner ornaments
+  const bg = g.createRadialGradient(W / 2, H / 2, 200, W / 2, H / 2, 1250); bg.addColorStop(0, "#FFFEF9"); bg.addColorStop(1, "#F6F0DE");
+  g.fillStyle = bg; g.fillRect(0, 0, W, H);
+  g.strokeStyle = NAVY; g.lineWidth = 16; g.strokeRect(46, 46, W - 92, H - 92);
+  g.strokeStyle = GOLD; g.lineWidth = 3; g.strokeRect(76, 76, W - 152, H - 152); g.lineWidth = 1.5; g.strokeRect(86, 86, W - 172, H - 172);
+  g.fillStyle = GOLD; [[86, 86], [W - 86, 86], [86, H - 86], [W - 86, H - 86]].forEach(([x, y]) => { g.save(); g.translate(x, y); g.rotate(Math.PI / 4); g.fillRect(-13, -13, 26, 26); g.restore(); });
+  // top colour line (kept as before)
   for (let x = 120; x < W - 120; x += 56) { g.fillStyle = (x / 56) % 2 < 1 ? "#FF6B4D" : "#0B6E82"; g.beginPath(); g.ellipse(x, 130, 14, 8, 0, 0, Math.PI * 2); g.fill(); }
   const logo = await loadImage("assets/dsf-logo.png").catch(() => null);
-  if (logo) { const lw = 220, lh = (lw * logo.naturalHeight) / logo.naturalWidth; g.drawImage(logo, (W - lw) / 2, 175, lw, lh); }
-  g.textAlign = "center"; g.fillStyle = "#04222E";
-  g.font = `700 40px ${F1}`; g.fillText("DREAMER SWIMMING FOUNDATION", W / 2, 360);
-  g.font = `400 26px ${F1}`; g.fillStyle = "#0B6E82"; g.fillText("Barasat, Kolkata", W / 2, 400);
-  g.fillStyle = "#04222E"; g.font = `italic 700 86px ${SERIF}`; g.fillText(c.heading || (CERT_KINDS[c.kind] || {}).heading || "Certificate", W / 2, 530);
-  g.font = `400 34px ${F1}`; g.fillStyle = "#33555F"; g.fillText("This is to certify that", W / 2, 620);
-  fitText(g, c.name, W - 400, 92, 700, SERIF); g.fillStyle = "#04222E"; g.fillText(c.name, W / 2, 730);
-  g.strokeStyle = "#2FD9C4"; g.lineWidth = 3; g.beginPath(); g.moveTo(W / 2 - 520, 760); g.lineTo(W / 2 + 520, 760); g.stroke();
+  // faint logo watermark
+  if (logo) { const ww = 900, wh = (ww * logo.naturalHeight) / logo.naturalWidth; g.globalAlpha = 0.05; g.drawImage(logo, (W - ww) / 2, 560, ww, wh); g.globalAlpha = 1; }
+  if (logo) { const lw = 190, lh = (lw * logo.naturalHeight) / logo.naturalWidth; g.drawImage(logo, (W - lw) / 2, 168, lw, lh); }
+  g.textAlign = "center"; g.fillStyle = NAVY;
+  g.font = `700 56px ${SERIF}`; g.fillText("DREAMER SWIMMING FOUNDATION", W / 2, 340);
+  g.font = `600 22px ${F1}`; g.fillStyle = "#333"; g.fillText("Affiliated to North 24 Paraganas District & B.S. Sport Association", W / 2, 378);
+  g.font = `400 21px ${F1}`; g.fillStyle = "#555"; g.fillText("Barrackpur Road, (Singha Garh), Nabapally, Barasat, Kolkata - 700 126  ·  CIN : U85300WB2022NPL257843", W / 2, 410);
+  // heading between gold rules
+  const heading = c.heading || (CERT_KINDS[c.kind] || {}).heading || "Certificate";
+  g.font = `italic 700 84px ${SERIF}`; g.fillStyle = NAVY; g.fillText(heading, W / 2, 530);
+  const hw = g.measureText(heading).width; g.strokeStyle = GOLD; g.lineWidth = 3;
+  [[W / 2 - hw / 2 - 170, W / 2 - hw / 2 - 30], [W / 2 + hw / 2 + 30, W / 2 + hw / 2 + 170]].forEach(([a, b]) => { g.beginPath(); g.moveTo(a, 506); g.lineTo(b, 506); g.stroke(); });
+  g.font = `italic 400 34px ${SERIF}`; g.fillStyle = "#444"; g.fillText("This is to certify that", W / 2, 620);
+  fitText(g, c.name, W - 420, 96, 700, SERIF); g.fillStyle = INK; g.fillText(c.name, W / 2, 730);
+  g.strokeStyle = GOLD; g.lineWidth = 3; g.beginPath(); g.moveTo(W / 2 - 520, 760); g.lineTo(W / 2 + 520, 760); g.stroke();
   const line = c.kind === "achievement" ? "for" : c.kind === "participation" ? "for taking part in" : "has successfully completed";
-  g.font = `400 34px ${F1}`; g.fillStyle = "#33555F"; g.fillText(line, W / 2, 830);
-  fitText(g, c.title, W - 400, 54, 700, F1); g.fillStyle = "#0B6E82"; g.fillText(c.title, W / 2, 905);
-  if (c.studentId) { g.font = `400 26px ${F1}`; g.fillStyle = "#33555F"; g.fillText("Student ID " + c.studentId, W / 2, 960); }
-  g.textAlign = "left"; g.font = `400 28px ${F1}`; g.fillStyle = "#04222E";
+  g.font = `italic 400 34px ${SERIF}`; g.fillStyle = "#444"; g.fillText(line, W / 2, 830);
+  fitText(g, c.title, W - 420, 58, 700, SERIF); g.fillStyle = NAVY; g.fillText(c.title, W / 2, 905);
+  if (c.studentId) { g.font = `400 26px ${F1}`; g.fillStyle = "#555"; g.fillText("Student ID " + c.studentId, W / 2, 960); }
+  // gold seal
+  const sx = W / 2, sy = 1135;
+  g.fillStyle = GOLD; g.beginPath(); for (let k = 0; k < 48; k++) { const a = (k / 48) * Math.PI * 2, r = k % 2 ? 92 : 104; g.lineTo(sx + Math.cos(a) * r, sy + Math.sin(a) * r); } g.closePath(); g.fill();
+  g.fillStyle = "#D9B44A"; g.beginPath(); g.arc(sx, sy, 84, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = "#FFF6D8"; g.lineWidth = 3; g.beginPath(); g.arc(sx, sy, 72, 0, Math.PI * 2); g.stroke();
+  g.fillStyle = "#FFFDF2"; g.font = `700 40px ${SERIF}`; g.fillText("DSF", sx, sy + 8); g.font = `600 15px ${F1}`; g.fillText("BARASAT", sx, sy + 36); g.fillText("EST. 2022", sx, sy - 34);
+  // issue details, Director (black), QR
+  g.textAlign = "left"; g.font = `400 27px ${F1}`; g.fillStyle = INK;
   g.fillText("Date of issue: " + fmtDate(c.issuedOn), 200, 1150); g.fillText("Certificate no.: " + c.id, 200, 1195);
   g.textAlign = "center"; g.strokeStyle = "#000"; g.fillStyle = "#000"; g.lineWidth = 2.5; g.beginPath(); g.moveTo(W - 660, 1150); g.lineTo(W - 360, 1150); g.stroke();
   g.font = `400 28px ${F1}`; g.fillText("Director", W - 510, 1190);
@@ -1603,7 +1674,7 @@ async function downloadCertificate(c) {
   const svg = qrSvg(url);
   if (svg) {
     const qi = await loadImage("data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg)).catch(() => null);
-    if (qi) { g.fillStyle = "#fff"; g.fillRect(W - 330, 1040, 200, 200); g.drawImage(qi, W - 325, 1045, 190, 190); g.textAlign = "center"; g.font = `400 20px ${F1}`; g.fillStyle = "#33555F"; g.fillText("Scan to verify", W - 230, 1268); }
+    if (qi) { g.fillStyle = "#fff"; g.fillRect(W - 330, 1040, 200, 200); g.drawImage(qi, W - 325, 1045, 190, 190); g.textAlign = "center"; g.font = `400 20px ${F1}`; g.fillStyle = "#555"; g.fillText("Scan to verify", W - 230, 1268); }
   }
   cv.toBlob((b) => download(c.id + ".png", b), "image/png");
 }
@@ -3022,7 +3093,7 @@ async function openStaff(t, after) {
     busy(ev.currentTarget, "…", () => markStaffPresent(t, d)).then(() => { toast("Marked present."); mountStaffCalendar($("#stCal", dlg), t.id, d.slice(0, 7)); }).catch((e) => toast(errText(e), "error")); };
   $("#stCard", dlg).onclick = (ev) => busy(ev.currentTarget, "…", async () => {
     if (!t.staffNo) { t.staffNo = await nextStaffNo(); await F.updateDoc(F.doc(db, "staff", t.id), { staffNo: t.staffNo }); }
-    const cvs = document.createElement("canvas"); cvs.width = 1012; cvs.height = 638;
+    const cvs = document.createElement("canvas");
     drawStaffCard(cvs, t, priv, await loadImage("assets/dsf-logo.png").catch(() => null), safePhoto(t.photo) ? await loadImage(t.photo).catch(() => null) : null);
     await new Promise((ok) => cvs.toBlob((b) => { download(`${t.staffNo}-id-card.png`, b); ok(); }, "image/png"));
     logAct("Made staff ID card", `${t.name} (${t.staffNo})`);
@@ -3101,13 +3172,7 @@ async function letterPdf(rec, t, priv) {
   const J = await pdfKit(), doc = new J({ unit: "pt", format: "a4" }), K = [25, 25, 25], INK = [16, 42, 120];
   const L = 56, R = 539, Wd = R - L, d = rec.data || {}, name = pdfTxt(rec.name || t.name).toUpperCase();
   // letterhead, as on the admission form
-  await pdfLogo(doc, L, 40, 74, 45);
-  doc.setTextColor(...K); pdfTitle(doc, L + 88, R, 62);
-  doc.setFont("helvetica", "bold"); doc.setFontSize(8); doc.text(ORG.aff, (L + 88 + R) / 2, 76, { align: "center" });
-  doc.setFont("helvetica", "normal"); doc.setFontSize(8.6); doc.text(`${ORG.addr1}, ${ORG.addr2}`, 297, 100, { align: "center" });
-  doc.setFont("helvetica", "bold"); doc.setFontSize(8.2); doc.text(ORG.cin, 297, 112, { align: "center" });
-  doc.setFont("helvetica", "normal"); doc.setFontSize(7.8); doc.text(ORG.contact + "   |   Phone: +91 87772 92030", 297, 123, { align: "center" });
-  doc.setDrawColor(...INK); doc.setLineWidth(1.6); doc.line(L, 132, R, 132); doc.setLineWidth(0.5); doc.line(L, 135, R, 135);
+  await pdfLetterhead(doc);
   doc.setFont("helvetica", "normal"); doc.setFontSize(10); doc.setTextColor(...K);
   doc.text(`Ref. No.: ${rec.ref}`, L, 160); doc.text(`Date: ${fmtDate(rec.date)}`, R, 160, { align: "right" });
   const title = (LETTERS[rec.kind] || {}).title || "LETTER";
@@ -3179,29 +3244,15 @@ function inWords(n) {
   return parts.join(" ");
 }
 function drawStaffCard(cv, t, priv, logo, photo) {
-  const g = cv.getContext("2d"), W = cv.width, H = cv.height, F1 = "Inter, Arial, sans-serif", MONO = "'Space Mono', monospace";
-  const grd = g.createLinearGradient(0, 0, W, H); grd.addColorStop(0, "#1B1440"); grd.addColorStop(1, "#04222E");
-  g.fillStyle = grd; g.fillRect(0, 0, W, H);
-  g.strokeStyle = "rgba(255,107,77,0.25)"; g.lineWidth = 3;
-  for (let k = 0; k < 4; k++) { g.beginPath(); for (let x = 0; x <= W; x += 8) { const y = 470 + k * 34 + Math.sin(x / 70 + k) * 12; x ? g.lineTo(x, y) : g.moveTo(x, y); } g.stroke(); }
-  g.fillStyle = "#fff"; rr(g, 36, 30, 150, 92, 16); g.fill();
-  if (logo) { const lw = 126, lh = (lw * logo.naturalHeight) / logo.naturalWidth; g.drawImage(logo, 48, 30 + (92 - lh) / 2, lw, lh); }
-  g.fillStyle = "#fff"; g.font = `700 34px ${F1}`; g.fillText("DREAMER SWIMMING", 206, 72); g.fillText("FOUNDATION", 206, 110);
-  g.textAlign = "right"; g.font = `700 20px ${MONO}`; g.fillStyle = "#FF8A70"; g.fillText("STAFF ID", W - 36, 66); g.textAlign = "left";
-  const px = 36, py = 160, pw = 214, ph = 268;
-  g.save(); rr(g, px, py, pw, ph, 18); g.clip(); g.fillStyle = "rgba(255,255,255,0.14)"; g.fillRect(px, py, pw, ph);
-  if (photo) { const r = Math.max(pw / photo.width, ph / photo.height); g.drawImage(photo, px + (pw - photo.width * r) / 2, py + (ph - photo.height * r) / 2, photo.width * r, photo.height * r); }
-  g.restore(); g.strokeStyle = "rgba(255,255,255,0.6)"; g.lineWidth = 3; rr(g, px, py, pw, ph, 18); g.stroke();
-  const tx = 278, maxW = W - tx - 36;
-  fitText(g, t.name || "", maxW, 42, 700, F1); g.fillStyle = "#fff"; g.fillText(t.name || "", tx, 200);
-  const row = (label, value, x, y, w) => { g.font = `700 15px ${MONO}`; g.fillStyle = "#FF8A70"; g.fillText(label, x, y); fitText(g, value || "—", w, 25, 600, F1); g.fillStyle = "#fff"; g.fillText(value || "—", x, y + 28); };
-  row("STAFF NO.", t.staffNo, tx, 246, maxW);
-  row("DESIGNATION", t.designation || (t.role === "admin" ? "Administrator" : "Trainer"), tx, 314, maxW);
-  row("PHONE", t.phone, tx, 382, 300); row("BLOOD", priv.blood, tx + 330, 382, 120);
-  row("JOINED", t.joinDate ? fmtDate(t.joinDate) : "", tx + 470, 382, maxW - 470);
-  g.fillStyle = "rgba(255,255,255,0.88)"; g.font = `500 17px ${F1}`;
-  g.fillText("If found, please return to the office", 36, 596);
-  g.textAlign = "right"; g.fillText("Barasat, Kolkata · 87772 92030", W - 36, 596); g.textAlign = "left";
+  priv = priv || {};
+  drawDsfCard(cv, logo, photo, "STAFF ID CARD", [
+    [["Name", (t.name || "").toUpperCase()]],
+    [["Father's / Husband's Name", priv.guardian]],
+    { label: "Address", address: priv.address || "" },
+    [["Date of Birth", priv.dob ? fmtDate(priv.dob) : ""], ["Date of Joining", t.joinDate ? fmtDate(t.joinDate) : ""]],
+    [["Staff No.", t.staffNo], ["Designation", t.designation || (t.role === "admin" ? "Administrator" : "Swimming Trainer")]],
+    [["Blood Group", priv.blood], ["Mobile", t.phone]],
+  ]);
 }
 
 function editStaff(t, self, after) {
@@ -3712,7 +3763,10 @@ async function websiteSection(box) {
       <div class="field"><label for="w_link">Banner link <span class="hint">(optional)</span></label><select id="w_link">${[["", "No link"], ["admission", "Admission page"], ["notices", "Notice board"], ["#visit", "Contact / map"]].map(([v, l]) => `<option value="${v}"${(site.bannerLink || "").replace(/\.html$/, "") === v ? " selected" : ""}>${l}</option>`).join("")}</select></div></div>
     <div class="field"><label for="w_hol">Pool closed on (holidays)</label><textarea id="w_hol" rows="4" placeholder="2026-12-25 Christmas&#10;2027-01-26 Republic Day">${esc(hol)}</textarea>
       <p class="form-note">One per line: date, then the reason. The website shows “Closed today” and QR check-in is switched off on these days. Past dates are removed automatically.</p></div>
-    <div class="cta-row"><button class="btn btn-coral" type="submit">Save website</button><a class="btn btn-outline" href="./" target="_blank" rel="noopener">View website</a></div></form>`;
+    <div class="cta-row"><button class="btn btn-coral" type="submit">Save website</button><a class="btn btn-outline" href="./" target="_blank" rel="noopener">View website</a></div></form>
+    <h4 class="mini-h">Office stationery</h4><p class="form-note">The foundation's letterhead on a blank A4 page, ready to print or type on.</p>
+    <div class="cta-row"><button type="button" class="btn btn-outline btn-sm" id="lhDl">Blank letterhead (PDF)</button></div>`;
+  $("#lhDl").onclick = (ev) => busy(ev.currentTarget, "Preparing…", () => blankLetterheadPdf()).catch((e) => toast(errText(e), "error"));
   $("#webForm").addEventListener("submit", async (ev) => {
     ev.preventDefault(); const f = ev.target; formError(f, "");
     const today = istDay(), lines = $("#w_hol").value.split(/\n+/).map((x) => x.trim()).filter(Boolean), holidays = [];
