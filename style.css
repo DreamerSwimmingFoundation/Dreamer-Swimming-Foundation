@@ -1487,3 +1487,6 @@ a.seo-card:hover{ border-color:var(--coral, #FF6B4D); }
 @media (max-width:700px){ .student-row{ grid-template-columns:auto auto minmax(0,1fr); } .student-row > span.sr-badges{ grid-column:3; justify-content:flex-start; } }
 /* staff and trainers don't need the visitor's Call / WhatsApp / Apply bar inside the Staff portal */
 body:has(#app[data-portal="admin"]) .action-bar{ display:none; }
+/* readability: footer credit and links inside the dark call-to-action box */
+.dev-credit{ color:#93a4aa; }
+.seo-cta a:not(.btn){ color:#fff; text-decoration:underline; text-underline-offset:3px; font-weight:600; }
