@@ -1,6 +1,7 @@
 name: Google reviews
 # Every morning: reads the Google Business rating and latest reviews and updates the website if they changed.
-# Turn on by adding the repository secret GOOGLE_PLACES_API_KEY (Places API (New) enabled in Google Cloud).
+# Free: Google Business Profile API (secrets GBP_CLIENT_ID, GBP_CLIENT_SECRET, GBP_REFRESH_TOKEN) or numbers typed in the portal.
+# Paid alternative: GOOGLE_PLACES_API_KEY. See README → Google reviews.
 on:
   schedule:
     - cron: "47 0 * * *"    # about 6:17 AM India time
@@ -18,15 +19,21 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with: { node-version: 22 }
+      - name: Install
+        run: npm install --no-audit --no-fund --prefix autopilot
       - name: Check Google reviews
         env:
+          GBP_CLIENT_ID: ${{ secrets.GBP_CLIENT_ID }}
+          GBP_CLIENT_SECRET: ${{ secrets.GBP_CLIENT_SECRET }}
+          GBP_REFRESH_TOKEN: ${{ secrets.GBP_REFRESH_TOKEN }}
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           GOOGLE_PLACES_API_KEY: ${{ secrets.GOOGLE_PLACES_API_KEY }}
           GOOGLE_PLACE_ID: ${{ secrets.GOOGLE_PLACE_ID }}
         run: node tools/reviews.mjs
       - name: Publish if anything changed
         run: |
-          if git diff --quiet; then echo "No change."; exit 0; fi
+          if git diff --quiet -- assets/reviews.json '*.html'; then echo "No change."; exit 0; fi
           git config user.name "dsf-reviews"; git config user.email "reviews@users.noreply.github.com"
-          git add -A assets/reviews.json *.html
+          git add assets/reviews.json *.html
           git commit -m "Google reviews: $(node -e 'const j=require("./assets/reviews.json");console.log(j.rating+"★, "+j.count+" reviews")')"
           git push

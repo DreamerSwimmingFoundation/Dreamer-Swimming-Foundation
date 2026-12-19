@@ -9,11 +9,12 @@ const FBC = CFG.firebase || {};
 const root = document.getElementById("app");
 const KIND = root ? root.dataset.portal : "";
 
-const APP_VERSION = "3.5.1";
+const APP_VERSION = "3.5.2";
 const RULES_VERSION = "v3-4";   // must match match /rulescheck/{v} in firestore.rules
 // addresses the site used before dreamerswimmingfoundation.org (printed QR posters still point there)
 const OLD_ORIGINS = ["https://raja2025-tech.github.io", "https://dreamerswimmingfoundation.github.io"];
 const CHANGELOG = [
+  ["3.5.2", "Google reviews without paying: the daily check can read them free through the Google Business Profile API, or use the rating and reviews typed in Settings → Google reviews. The check never fails the day — Settings shows when it last ran and from where."],
   ["3.5.1", "WhatsApp: after approving an admission, verifying or rejecting a payment, recording a cash payment or changing a batch, a ready message for the parent pops up — one tap opens WhatsApp. Coral buttons are darker so their text is easier to read."],
   ["3.5.0", "Built to last: lists load only current students and the last 13 months of payments (older ones on request), so the portal stays fast and within the free Firebase limits as years of data build up. Autopilot trims screenshots of settled payments after 90 days and keeps student names out of the public run logs."],
   ["3.4.6", "Sign-in inside other apps' browsers (QR-scanner apps, WhatsApp, Facebook): the page now says so and offers Open in Chrome / Copy link, instead of Google's “The requested action is invalid”."],
@@ -3692,6 +3693,37 @@ async function websiteSection(box) {
   });
 }
 
+// ---------- Settings → Website → Google reviews (rating on the website; a daily job copies it, see tools/reviews.mjs)
+async function reviewsSection(box) {
+  const [cur, rv] = await Promise.all([fetch("assets/reviews.json", { cache: "no-cache" }).then((r) => r.json()).catch(() => ({})),
+    F.getDoc(F.doc(db, "settings", "reviews")).then((d) => (d.exists() ? d.data() : {})).catch(() => ({}))]);
+  const au = rv.auto || {}, list = Array.isArray(rv.reviews) ? rv.reviews : [];
+  const when = au.lastCheck ? fmtDate(new Date(au.lastCheck)) + " " + new Date(au.lastCheck).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" }) : "";
+  const stat = !au.lastCheck ? `<p class="callout info">The daily check hasn't run yet. It runs every morning at about 6:15 AM.</p>`
+    : au.ok && au.source !== "typed in the portal" ? `<p class="callout ok">✓ Automatic: last checked ${esc(when)} from Google (${esc(au.source)}). Nothing to do here.</p>`
+    : `<p class="callout ${au.ok ? "info" : "warn"}">Last checked ${esc(when)}. ${au.ok ? "Using the numbers typed below." : "Automatic check is not set up, so the website keeps its last numbers."} Type the numbers from Google Maps below — the website updates the next morning.${au.note ? `<br><small>${esc(au.note)}</small>` : ""}</p>`;
+  const row = (r = {}, i) => `<fieldset class="rv-card"><div class="form-grid"><div class="field"><label>Name</label><input data-rk="author" maxlength="60" value="${esc(r.author || "")}" placeholder="Reviewer's name"></div>
+    <div class="field"><label>Stars</label><select data-rk="rating">${[5, 4].map((n) => `<option value="${n}"${+r.rating === n ? " selected" : ""}>${"★".repeat(n)}</option>`).join("")}</select></div>
+    <div class="field full"><label>Review</label><textarea data-rk="text" rows="2" maxlength="600" placeholder="Copy the review text from Google Maps">${esc(r.text || "")}</textarea></div></div></fieldset>`;
+  box.innerHTML = `<h3>Google reviews</h3>
+    <p class="form-note">On the website now: <b>${esc(cur.rating || "—")}★ from ${esc(cur.count || "—")} reviews</b>${cur.updated ? ` · updated ${fmtDate(new Date(cur.updated))}` : ""}.</p>${stat}
+    <form id="rvForm" novalidate><div class="form-grid"><div class="field"><label for="rv_r">Google rating</label><input id="rv_r" type="text" inputmode="decimal" autocomplete="off" maxlength="3" value="${esc(rv.rating || cur.rating || "")}" placeholder="4.9"></div>
+      <div class="field"><label for="rv_n">Number of reviews</label><input id="rv_n" type="text" inputmode="numeric" autocomplete="off" maxlength="6" value="${esc(rv.count || cur.count || "")}" placeholder="278"></div></div>
+      <details class="fold"><summary class="fold-sum"><b>Reviews to show on the home page</b> <span class="form-note">(optional, up to 3)</span></summary><div id="rvList">${[0, 1, 2].map((i) => row(list[i], i)).join("")}</div></details>
+      <div class="cta-row"><button class="btn btn-coral" type="submit">Save reviews</button><a class="btn btn-outline" href="https://maps.app.goo.gl/32pV247XxzBk8F5F8" target="_blank" rel="noopener">Open on Google Maps</a></div></form>`;
+  $("#rvForm").addEventListener("submit", async (ev) => {
+    ev.preventDefault(); const f = ev.target; formError(f, "");
+    const rating = Math.round(parseFloat($("#rv_r").value.replace(",", ".")) * 10) / 10, count = Math.round(+$("#rv_n").value.replace(/\D/g, ""));
+    if (!(rating >= 1 && rating <= 5)) return formError(f, "Rating must be between 1.0 and 5.0, e.g. 4.9.");
+    if (!(count >= 1 && count <= 999999)) return formError(f, "Enter the number of reviews shown on Google Maps.");
+    const reviews = $$(".rv-card", f).map((c) => ({ author: $("[data-rk=author]", c).value.trim(), rating: +$("[data-rk=rating]", c).value, text: $("[data-rk=text]", c).value.trim() })).filter((r) => r.text.length >= 5).map((r) => Object.assign(r, { author: r.author || "Google user" }));
+    try {
+      await busy(f.querySelector("[type=submit]"), "Saving…", () => F.setDoc(F.doc(db, "settings", "reviews"), { rating, count, reviews, by: (user.email || "").toLowerCase(), at: F.serverTimestamp() }, { merge: true }));
+      logAct("Changed website", "Google reviews", `${rating}★ · ${count} reviews`); toast("Saved. The website updates tomorrow morning.");
+    } catch (e) { formError(f, errText(e)); }
+  });
+}
+
 // ---------- Settings → Backup
 async function backup(photos, out) {
   const cols = ["students", "roster", "payments", "attendance", "certificates", "cert_public", "notices", "magazine", "staff", "staff_private", "staff_letters", "staff_attendance", "charges", "settings", "sessions", "meta", "public"];
@@ -3801,7 +3833,7 @@ async function tSettings(p) {
   const chk = (id, on, label, hint) => `<label class="switch"><input type="checkbox" id="${id}" ${on ? "checked" : ""}><span class="sw" aria-hidden="true"></span><span><b>${label}</b>${hint ? `<small>${hint}</small>` : ""}</span></label>`;
   p.innerHTML = `<div class="set-board" id="setBoard"></div>
     <div class="set-search"><input type="search" id="setQ" placeholder="Search settings — e.g. UPI, holiday, reminder, QR" aria-label="Search settings"><button type="button" class="btn btn-outline btn-sm" id="setAll">Show all</button></div>
-    <div class="settings-nav" role="navigation" aria-label="Settings sections">${["Autopilot", "Notifications", "Session", "Admissions", "Payments", "Attendance", "Website", "Security", "Backup", "Activity log", "Start fresh", "About"].map((t) => `<a href="#set-${t.toLowerCase().replace(/\s+/g, "-")}" data-jump>${t}</a>`).join("")}</div>
+    <div class="settings-nav" role="navigation" aria-label="Settings sections">${["Autopilot", "Notifications", "Session", "Admissions", "Payments", "Attendance", "Website", "Google reviews", "Security", "Backup", "Activity log", "Start fresh", "About"].map((t) => `<a href="#set-${t.toLowerCase().replace(/\s+/g, "-")}" data-jump>${t}</a>`).join("")}</div>
     <section class="form-card wide" id="set-autopilot"><p class="form-note">Loading Autopilot…</p></section>
     <section class="form-card wide" id="set-notifications"></section>
     <section class="form-card wide" id="set-session"><p class="form-note">Loading session…</p></section>
@@ -3835,6 +3867,7 @@ async function tSettings(p) {
       <ul class="plain-list sec-list"><li>Staff are signed out when the browser closes unless they tick “Keep me signed in”.</li><li>Only active students can check in, once a day, within ${CHECKIN_RADIUS_M} m; the database rejects everything else.</li><li>Age proofs and student contact details are visible to administrators only.</li><li>Every important staff action is recorded in the Activity log, which nobody can edit or delete.</li></ul>
       <div class="cta-row"><button class="btn btn-coral" type="submit">Save security</button></div></form>
     <section class="form-card wide" id="set-website"><p class="form-note">Loading…</p></section>
+    <section class="form-card wide" id="set-google-reviews"><p class="form-note">Loading…</p></section>
     <section class="form-card wide" id="set-backup"><h3>Backup</h3><p class="form-note">Download a copy of all records (students, payments, attendance, certificates, notices, staff, settings, sessions) as one file. Age-proof documents and payment screenshots are left out for privacy. Keep the file somewhere safe — it contains personal data.</p>
       <div class="cta-row"><button type="button" class="btn btn-coral" id="bkGo">Download backup</button><label class="keep"><input type="checkbox" id="bkPhotos"> Include student photos (bigger file)</label></div><p class="form-note" id="bkOut" aria-live="polite"></p></section>
     <section class="form-card wide" id="set-activity-log"><div class="sec-head"><h3>Activity log</h3><span id="logSeal"></span></div>
@@ -3862,6 +3895,7 @@ async function tSettings(p) {
   wireSettingsUX(p);
   sessionSection($("#set-session"), p);
   websiteSection($("#set-website"));
+  reviewsSection($("#set-google-reviews")).catch(() => { $("#set-google-reviews").hidden = true; });
   $("#bkGo").onclick = (ev) => busy(ev.currentTarget, "Preparing…", () => backup($("#bkPhotos").checked, $("#bkOut"))).catch((e) => toast(errText(e), "error"));
   $$("[data-jump]", p).forEach((a) => (a.onclick = (e) => { e.preventDefault(); const t = $(a.getAttribute("href")); if (t) { if (t.classList.contains("collapsed")) { const tb = t.querySelector(".sec-toggle"); if (tb) tb.click(); else t.classList.remove("collapsed"); } t.scrollIntoView({ behavior: "smooth", block: "start" }); } }));
   const savePortal = async (f, data, msg) => {

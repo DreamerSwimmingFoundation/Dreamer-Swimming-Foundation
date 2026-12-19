@@ -106,7 +106,19 @@ Check these in order:
 
 ## Google reviews (daily)
 
-`.github/workflows/reviews.yml` runs every morning and updates the rating, review count and latest reviews on the home page (`assets/reviews.json`). Turn it on: Google Cloud console (the Firebase project) → enable **Places API (New)** → create an API key restricted to that API → GitHub → Settings → Secrets → Actions → add `GOOGLE_PLACES_API_KEY` (optional `GOOGLE_PLACE_ID`). Then Actions → *Google reviews* → Run workflow once.
+`.github/workflows/reviews.yml` runs every morning (about 6:15 AM) and updates the rating, review count and latest reviews on the website (`assets/reviews.json` and the numbers in the pages). It uses the first source that works:
+
+1. **Google Business Profile API — free and automatic (recommended).**
+   - Google Cloud (project *bdsf-website-database*) → enable **My Business Account Management API**, **My Business Business Information API** and **Google My Business API**.
+   - Apply for API access with Google's *Business Profile APIs access request* form (use the Google account that owns the Business Profile; approval takes a few days — until then the quota is 0).
+   - APIs & Services → OAuth consent screen → publish the app (**In production**), otherwise the token stops working after 7 days.
+   - Credentials → Create OAuth client ID → *Web application*, redirect URI `https://developers.google.com/oauthplayground`.
+   - OAuth Playground (⚙ → use your own client ID/secret) → scope `https://www.googleapis.com/auth/business.manage` → sign in with the business owner's account → *Exchange authorization code for tokens* → copy the **refresh token**.
+   - GitHub → Settings → Secrets → Actions: `GBP_CLIENT_ID`, `GBP_CLIENT_SECRET`, `GBP_REFRESH_TOKEN`.
+2. **Places API (New)** — automatic but needs a Google Cloud billing account: secret `GOOGLE_PLACES_API_KEY` (+ optional `GOOGLE_PLACE_ID`).
+3. **Typed in the portal** — free: Settings → Google reviews → rating, number of reviews and up to 3 reviews. The website picks them up the next morning.
+
+If nothing works the site keeps its last numbers and the job still finishes green; Settings → Google reviews shows the last check and the reason. Reading Google Maps pages directly (scraping) is not used: it is against Google's terms and breaks without warning.
 
 ## SEO pages
 

@@ -1513,3 +1513,5 @@ body:has(#app[data-portal="admin"]) .action-bar{ display:none; }
 .wa-prompt .cta-row{ margin:4px 0 0; gap:10px; align-items:center; }
 @keyframes waIn{ from{ opacity:0; transform:translateY(10px); } to{ opacity:1; transform:none; } }
 @media (prefers-reduced-motion:reduce){ .wa-prompt{ animation:none; } }
+.callout.ok{ background:#E8F6EF; border:1px solid #9FD6B9; color:#0B5A3C; }
+.rv-card{ border:1px solid rgba(6,34,43,0.12); border-radius:14px; padding:12px 14px 4px; margin:0 0 10px; }

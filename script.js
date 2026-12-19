@@ -2675,7 +2675,7 @@ if ("serviceWorker" in navigator && window.isSecureContext) {
         '<div class="g-who">' + (photo ? '<img src="' + esc(photo) + '" alt="" width="40" height="40" loading="lazy" referrerpolicy="no-referrer">' : '<span class="g-ini" aria-hidden="true">' + esc((r.author || '?').charAt(0)) + '</span>') +
         '<div><b>' + (safeUrl(r.authorUrl) ? '<a href="' + esc(r.authorUrl) + '" target="_blank" rel="noopener nofollow">' + esc(r.author) + '</a>' : esc(r.author)) + '</b>' +
         '<span class="g-stars" aria-label="' + esc(r.rating) + ' out of 5 stars">' + '★★★★★'.slice(0, Math.round(r.rating)) + '<i>' + '★★★★★'.slice(0, 5 - Math.round(r.rating)) + '</i></span>' +
-        '<small>' + esc(r.when) + '</small></div></div>' +
+        '<small>' + esc(r.when || (r.time ? new Date(r.time).toLocaleDateString('en-GB', { month: 'short', year: 'numeric' }) : '')) + '</small></div></div>' +
         '<blockquote>' + esc(r.text) + '</blockquote></figure>';
     }).join('');
     box.hidden = false;
