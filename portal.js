@@ -9,11 +9,12 @@ const FBC = CFG.firebase || {};
 const root = document.getElementById("app");
 const KIND = root ? root.dataset.portal : "";
 
-const APP_VERSION = "3.5.2";
+const APP_VERSION = "3.5.3";
 const RULES_VERSION = "v3-4";   // must match match /rulescheck/{v} in firestore.rules
 // addresses the site used before dreamerswimmingfoundation.org (printed QR posters still point there)
 const OLD_ORIGINS = ["https://raja2025-tech.github.io", "https://dreamerswimmingfoundation.github.io"];
 const CHANGELOG = [
+  ["3.5.3", "Student ID is now the Membership Card, same layout as the printed card (name, guardian, address, date of birth, admission date, roll no., time, section, renewal date). “Rs. 30/-” removed from the admission form. Director’s signature line is black on every card, form, receipt, letter and certificate."],
   ["3.5.2", "Google reviews without paying: the daily check can read them free through the Google Business Profile API, or use the rating and reviews typed in Settings → Google reviews. The check never fails the day — Settings shows when it last ran and from where."],
   ["3.5.1", "WhatsApp: after approving an admission, verifying or rejecting a payment, recording a cash payment or changing a batch, a ready message for the parent pops up — one tap opens WhatsApp. Coral buttons are darker so their text is easier to read."],
   ["3.5.0", "Built to last: lists load only current students and the last 13 months of payments (older ones on request), so the portal stays fast and within the free Firebase limits as years of data build up. Autopilot trims screenshots of settled payments after 90 days and keeps student names out of the public run logs."],
@@ -911,8 +912,8 @@ function dashboard() {
     <section class="id-hero">
       <div class="id-person">${safePhoto(me.photo) ? `<img src="${safePhoto(me.photo)}" alt="" class="avatar-lg">` : ""}
         <div><p class="eyebrow">Student ID</p><h2>${esc(me.studentId || "—")}</h2><p><b>${esc(me.name)}</b> · ${esc(me.program)}</p><p class="form-note">${esc([me.package, me.batch || "Batch to be assigned"].filter(Boolean).join(" · "))} · Valid till ${fmtDate(me.validTill)}</p>${me.status === "active" ? `<p class="form-note">${me.batchReq ? `Asked to move to <b>${esc(me.batchReq)}</b> · waiting for the office · ` : ""}<button type="button" class="btn-link" id="batchReq">${me.batchReq ? "Change or cancel request" : "Change batch time"}</button></p>` : ""}</div></div>
-      <div class="id-card-wrap"><canvas id="idCanvas" width="1012" height="638" class="id-canvas" aria-label="Your student ID card"></canvas>
-        <div class="cta-row"><button class="btn btn-solid btn-sm" id="idDl" type="button">Download ID card</button><button class="btn btn-outline btn-sm" id="idPrint" type="button">Print</button></div></div>
+      <div class="id-card-wrap"><canvas id="idCanvas" width="1232" height="963" class="id-canvas" aria-label="Your membership card (student ID)"></canvas>
+        <div class="cta-row"><button class="btn btn-solid btn-sm" id="idDl" type="button">Download membership card</button><button class="btn btn-outline btn-sm" id="idPrint" type="button">Print</button></div></div>
     </section>
     <div class="portal-grid">
       <section class="form-card" id="d-today"><h3>Today's check-in</h3><div id="todayBox"><p class="form-note">Loading…</p></div><div id="nextBatch" class="next-batch" hidden></div></section>
@@ -945,7 +946,7 @@ async function wireDashboard() {
   const photo = safePhoto(me.photo) ? await loadImage(me.photo).catch(() => null) : null;
   drawIdCard($("#idCanvas"), me, logo, photo);
   $("#idDl").onclick = () => $("#idCanvas").toBlob((b) => download((me.studentId || "student-id") + ".png", b), "image/png");
-  $("#idPrint").onclick = () => printImage($("#idCanvas").toDataURL("image/png"), me.studentId, "85.6mm 54mm");
+  $("#idPrint").onclick = () => printImage($("#idCanvas").toDataURL("image/png"), me.studentId, ID_PRINT);
   wirePayForm("fee", "other", async (pay, ref) => { await F.setDoc(ref, pay); toast("Payment details submitted."); $(".pay-details").open = false; loadMyPayments(); });
   loadMyPayments().then(loadMyDues);
 
@@ -1089,13 +1090,12 @@ async function admissionFormPdf(st, opt = {}) {
   const doc = new J({ unit: "pt", format: [457.8, 792] });
   const L = 18, R = 440, K = [25, 25, 25];
   doc.setTextColor(...K); doc.setDrawColor(...K);
-  // top line: No. · ADMISSION FORM · Rs. 30/-
+  // top line: No. · ADMISSION FORM
   doc.setFont("helvetica", "normal"); doc.setFontSize(8.5); doc.text("No.", L, 36);
   const no = serialOf(st.studentId);
   if (no) { doc.setFont("helvetica", "bold"); doc.setFontSize(14); doc.setTextColor(16, 42, 120); doc.text(no, 46, 47); doc.setTextColor(...K); }
   doc.setLineWidth(0.9); doc.roundedRect(180, 29, 98, 14.5, 3, 3);
   doc.setFont("helvetica", "bold"); doc.setFontSize(8.8); doc.text("ADMISSION FORM", 229, 39.5, { align: "center" });
-  doc.setFontSize(7.6); doc.text("Rs. 30/-", 419, 37, { align: "right" });
   await pdfLogo(doc, 21, 56, 48, 29);
   pdfTitle(doc, 80, 419, 73);
   doc.setFont("helvetica", "bold"); doc.setFontSize(7.4); doc.text(ORG.aff, 249, 85, { align: "center" });
@@ -1155,8 +1155,10 @@ async function admissionFormPdf(st, opt = {}) {
   pdfField(doc, "2. Time / Day", 263, 662.5, 435, act ? [st.package, st.batch].filter(Boolean).join(", ") : "");
   pdfField(doc, "3. Membership No.", L, 688, 191, act ? st.studentId : ""); pdfField(doc, "4. Bill No.", 263, 688, 435, act ? opt.billNo : "");
   pdfField(doc, "5. Date", L, 715, 191, act && st.approvedAt ? fmtDate(st.approvedAt) : ""); pdfField(doc, "6. Renewal Date", 263, 715, 435, act && st.validTill ? fmtDate(st.validTill) : "");
+  doc.setDrawColor(0, 0, 0); doc.setTextColor(0, 0, 0);
   doc.setLineWidth(0.7); doc.line(41, 757, 166, 757); doc.line(294, 757, 420, 757);
   doc.setFont("helvetica", "italic"); doc.setFontSize(9.2); doc.text("Office in Charge", 103, 768, { align: "center" }); doc.text("Director", 357, 768, { align: "center" });
+  doc.setDrawColor(...K); doc.setTextColor(...K);
   doc.setFont("helvetica", "normal"); doc.setFontSize(6); doc.setTextColor(120, 120, 120);
   doc.text(`Submitted online${st.email ? " by " + pdfTxt(st.email) : ""} · Age proof: ${pdfTxt(st.proofType || "-")}`, 229, 784, { align: "center" });
   doc.save(`admission-form-${st.studentId || pdfTxt(st.name).replace(/\s+/g, "-") || "dsf"}.pdf`);
@@ -1198,6 +1200,7 @@ async function receiptPdf(p, st) {
     if (v > 0) { doc.setFont("helvetica", "bold"); doc.setFontSize(fs + 0.4); doc.setTextColor(...INK); doc.text(Number(v).toLocaleString("en-IN"), 550, y, { align: "right" }); doc.text("00", 567.5, y, { align: "center" }); }
   });
   doc.setTextColor(...K);
+  doc.setDrawColor(0, 0, 0); doc.setTextColor(0, 0, 0);
   doc.setLineWidth(0.7); doc.line(63, 337, 173, 337); doc.line(458, 337, 563, 337);
   doc.setFont("helvetica", "normal"); doc.setFontSize(10); doc.text("Director", 118, 349, { align: "center" }); doc.text("Collector", 510, 349, { align: "center" });
   if (p.verifierName || p.verifiedBy) { doc.setFont("helvetica", "italic"); doc.setFontSize(8); doc.setTextColor(...INK); doc.text(pdfTxt(p.verifierName || p.verifiedBy), 510, 332, { align: "center" }); }
@@ -1509,31 +1512,64 @@ function rr(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w
 function fitText(g, text, maxW, size, weight, family) {
   let s = size; do { g.font = `${weight} ${s}px ${family}`; s -= 2; } while (g.measureText(text).width > maxW && s > 14);
 }
+// Student ID = the printed MEMBERSHIP CARD (same layout as the office's card), filled in.
+const ID_W = 1232, ID_H = 963, ID_PRINT = "95mm 74.3mm";
 function drawIdCard(cv, st, logo, photo) {
-  const g = cv.getContext("2d"), W = cv.width, H = cv.height, F1 = "Inter, Arial, sans-serif", MONO = "'Space Mono', monospace";
-  const grd = g.createLinearGradient(0, 0, W, H); grd.addColorStop(0, "#04222E"); grd.addColorStop(1, "#0B6E82");
-  g.fillStyle = grd; g.fillRect(0, 0, W, H);
-  g.strokeStyle = "rgba(47,217,196,0.22)"; g.lineWidth = 3;
-  for (let k = 0; k < 4; k++) { g.beginPath(); for (let x = 0; x <= W; x += 8) { const y = 470 + k * 34 + Math.sin(x / 70 + k) * 12; x ? g.lineTo(x, y) : g.moveTo(x, y); } g.stroke(); }
-  g.fillStyle = "#fff"; rr(g, 36, 30, 150, 92, 16); g.fill();
-  if (logo) { const lw = 126, lh = (lw * logo.naturalHeight) / logo.naturalWidth; g.drawImage(logo, 48, 30 + (92 - lh) / 2, lw, lh); }
-  g.fillStyle = "#fff"; g.font = `700 34px ${F1}`; g.fillText("DREAMER SWIMMING", 206, 72);
-  g.font = `700 34px ${F1}`; g.fillText("FOUNDATION", 206, 110);
-  g.textAlign = "right"; g.font = `700 20px ${MONO}`; g.fillStyle = "#2FD9C4"; g.fillText("STUDENT ID", W - 36, 66); g.textAlign = "left";
-  const px = 36, py = 160, pw = 214, ph = 268;
-  g.save(); rr(g, px, py, pw, ph, 18); g.clip(); g.fillStyle = "rgba(255,255,255,0.14)"; g.fillRect(px, py, pw, ph);
-  if (photo) { const r = Math.max(pw / photo.width, ph / photo.height); g.drawImage(photo, px + (pw - photo.width * r) / 2, py + (ph - photo.height * r) / 2, photo.width * r, photo.height * r); }
-  g.restore(); g.strokeStyle = "rgba(255,255,255,0.6)"; g.lineWidth = 3; rr(g, px, py, pw, ph, 18); g.stroke();
-  const tx = 278, maxW = W - tx - 36;
-  fitText(g, st.name || "", maxW, 42, 700, F1); g.fillStyle = "#fff"; g.fillText(st.name || "", tx, 200);
-  const row = (label, value, x, y, w) => { g.font = `700 15px ${MONO}`; g.fillStyle = "#2FD9C4"; g.fillText(label, x, y); fitText(g, value || "—", w, 25, 600, F1); g.fillStyle = "#fff"; g.fillText(value || "—", x, y + 28); };
-  row("ID NO.", st.studentId, tx, 246, maxW);
-  row("PROGRAM", st.program, tx, 314, maxW);
-  row("BATCH", st.batch, tx, 382, 300); row("BLOOD", st.blood, tx + 330, 382, 120);
-  row("EMERGENCY", st.emergency, tx + 470, 382, maxW - 470);
-  g.fillStyle = "rgba(255,255,255,0.88)"; g.font = `500 17px ${F1}`;
-  g.fillText("Valid till " + fmtDate(st.validTill), 36, 596);
-  g.textAlign = "right"; g.fillText("Barasat, Kolkata · 87772 92030", W - 36, 596); g.textAlign = "left";
+  cv.width = ID_W; cv.height = ID_H;
+  const g = cv.getContext("2d"), W = ID_W, H = ID_H, SANS = "Arial, Helvetica, sans-serif", NAVY = "#25348C", INKV = "#0A0A0A";
+  g.save(); rr(g, 0, 0, W, H, 26); g.clip();
+  // background: pale mint, yellow top with a wave
+  g.fillStyle = "#E4F2EC"; g.fillRect(0, 0, W, H);
+  const yg = g.createLinearGradient(0, 0, 0, 420); yg.addColorStop(0, "#F3EAA6"); yg.addColorStop(1, "#EADB72");
+  g.fillStyle = yg; g.beginPath(); g.moveTo(0, 0); g.lineTo(W, 0); g.lineTo(W, 412);
+  g.bezierCurveTo(900, 392, 560, 318, 300, 352); g.bezierCurveTo(160, 370, 60, 380, 0, 382); g.closePath(); g.fill();
+  // logo box
+  g.fillStyle = "#fff"; g.fillRect(48, 45, 130, 78); g.strokeStyle = "#2F6FB5"; g.lineWidth = 4; g.strokeRect(48, 45, 130, 78);
+  if (logo) { const lw = 112, lh = Math.min(66, (lw * logo.naturalHeight) / logo.naturalWidth), w2 = (lh * logo.naturalWidth) / logo.naturalHeight; g.drawImage(logo, 113 - w2 / 2, 84 - lh / 2, w2, lh); }
+  // MEMBERSHIP CARD pill
+  g.fillStyle = "#22307A"; rr(g, 388, 58, 446, 56, 14); g.fill();
+  g.fillStyle = "#C8202F"; rr(g, 380, 50, 446, 56, 14); g.fill();
+  g.strokeStyle = "#fff"; g.lineWidth = 3; rr(g, 386, 56, 434, 44, 10); g.stroke();
+  g.fillStyle = "#fff"; g.textAlign = "center"; g.textBaseline = "alphabetic";
+  g.font = `700 40px ${SANS}`; const mc = "MEMBERSHIP CARD", mw = g.measureText(mc).width;
+  g.save(); g.translate(603, 93); g.scale(Math.min(1, 400 / mw), 1); g.fillText(mc, 0, 0); g.restore();
+  // name of the foundation (condensed bold)
+  g.font = `900 54px ${SANS}`; g.fillStyle = NAVY; const tn = "DREAMER SWIMMING FOUNDATION", tw = g.measureText(tn).width;
+  g.save(); g.translate(585, 168); g.scale(Math.min(1, 700 / tw), 1); g.fillText(tn, 0, 0); g.restore();
+  g.fillStyle = "#151515"; g.font = `400 34px ${SANS}`;
+  ["Barrackpur Road, (Singha Garh)", "P.O. : Nabapally, P.S. : Barasat", "Dist. : 24 Pgs. (N), Kolkata - 700 126"].forEach((t, k) => g.fillText(t, 585, 214 + k * 44));
+  g.fillStyle = "#2E1F5E"; g.font = `700 36px ${SANS}`; g.fillText("CIN : U85300WB2022NPL257843", 585, 346);
+  g.textAlign = "left";
+  // photo
+  const px = 968, py = 52, pw = 198, ph = 262;
+  g.fillStyle = "#fff"; g.fillRect(px, py, pw, ph);
+  if (photo) { g.save(); g.beginPath(); g.rect(px + 4, py + 4, pw - 8, ph - 8); g.clip(); const r = Math.max((pw - 8) / photo.width, (ph - 8) / photo.height); g.drawImage(photo, px + pw / 2 - (photo.width * r) / 2, py + ph / 2 - (photo.height * r) / 2, photo.width * r, photo.height * r); g.restore(); }
+  g.strokeStyle = "rgba(0,0,0,0.25)"; g.lineWidth = 1.5; g.strokeRect(px, py, pw, ph);
+  // fields: navy label, dotted line, value written on it
+  const dots = (x1, x2, y) => { g.fillStyle = NAVY; for (let x = x1; x < x2; x += 9) g.fillRect(x, y - 2, 2.6, 2.6); };
+  const field = (label, value, x, y, x2) => {
+    g.font = `400 33px ${SANS}`; g.fillStyle = NAVY; let lx = x;
+    if (label) { g.fillText(label, x, y); lx = x + g.measureText(label).width + 10; }
+    dots(lx, x2, y); const v = String(value || ""); if (!v) return;
+    let fs = 30; do { g.font = `700 ${fs}px ${SANS}`; fs -= 1; } while (g.measureText(v).width > x2 - lx - 8 && fs > 16);
+    g.fillStyle = INKV; g.fillText(v, lx + 6, y - 9);
+  };
+  const addr = [st.address, st.po && "P.O. " + st.po, st.ps && "P.S. " + st.ps, st.dist, st.pin].filter(Boolean).join(", ").toUpperCase();
+  g.font = `700 30px ${SANS}`; let a1 = addr, a2 = "";
+  if (g.measureText(addr).width > 930) { const w = addr.split(" "); a1 = ""; while (w.length && g.measureText((a1 + " " + w[0]).trim()).width <= 930) a1 = (a1 + " " + w.shift()).trim(); a2 = w.join(" "); }
+  const R = 1158, C2 = 557;
+  field("Name", (st.name || "").toUpperCase(), 48, 448, R);
+  field("Guardian's Name", st.guardian, 48, 505, R);
+  field("Address", a1, 48, 562, R);
+  field("", a2, 48, 620, R);
+  field("Date of Birth", st.dob ? fmtDate(st.dob) : "", 48, 678, C2 - 10); field("Date of Admission", st.approvedAt || st.createdAt ? fmtDate(st.approvedAt || st.createdAt) : "", C2, 678, R);
+  field("Roll No.", st.studentId, 48, 736, C2 - 10); field("Time", st.batch, C2, 736, R);
+  field("Section", [st.program, st.package].filter(Boolean).join(" · "), 48, 794, C2 - 10); field("Renewal Dt.", st.validTill ? fmtDate(st.validTill) : "", C2, 794, R);
+  // phone (red) and the Director's signature line (black)
+  g.fillStyle = "#A3262A"; g.font = `400 33px ${SANS}`; g.fillText("Phone : 8777292030", 44, 868); g.fillText("9432840524", 164, 910);
+  g.fillStyle = "#000"; g.fillRect(840, 880, 316, 4);
+  g.font = `400 33px ${SANS}`; g.textAlign = "center"; g.fillText("Director", 998, 922); g.textAlign = "left";
+  g.restore();
 }
 
 async function downloadCertificate(c) {
@@ -1558,8 +1594,8 @@ async function downloadCertificate(c) {
   if (c.studentId) { g.font = `400 26px ${F1}`; g.fillStyle = "#33555F"; g.fillText("Student ID " + c.studentId, W / 2, 960); }
   g.textAlign = "left"; g.font = `400 28px ${F1}`; g.fillStyle = "#04222E";
   g.fillText("Date of issue: " + fmtDate(c.issuedOn), 200, 1150); g.fillText("Certificate no.: " + c.id, 200, 1195);
-  g.textAlign = "right"; g.strokeStyle = "#04222E"; g.lineWidth = 2; g.beginPath(); g.moveTo(W - 640, 1150); g.lineTo(W - 360, 1150); g.stroke();
-  g.font = `400 26px ${F1}`; g.fillText("Authorised signatory", W - 380, 1190);
+  g.textAlign = "center"; g.strokeStyle = "#000"; g.fillStyle = "#000"; g.lineWidth = 2.5; g.beginPath(); g.moveTo(W - 660, 1150); g.lineTo(W - 360, 1150); g.stroke();
+  g.font = `400 28px ${F1}`; g.fillText("Director", W - 510, 1190);
   const url = new URL("verify?c=" + encodeURIComponent(c.id), location.href).href;
   const svg = qrSvg(url);
   if (svg) {
@@ -2365,7 +2401,7 @@ async function openStudent(id) {
       ${s.studentId ? `<div class="field"><label>Valid till</label><input type="date" name="validTill" value="${esc(s.validTill || "")}"></div>
       <div class="field"><label>Status</label><select name="status"><option value="active"${s.status === "active" ? " selected" : ""}>Active</option><option value="inactive"${s.status === "inactive" ? " selected" : ""}>Inactive</option></select></div>` : ""}
       <div class="field full"><label>Photo</label><div class="photo-row"><img class="photo-prev" id="e_prev" alt="" ${safePhoto(s.photo) ? `src="${safePhoto(s.photo)}"` : "hidden"}><input type="file" accept="image/*" id="e_photo"></div></div>
-      <div class="cta-row full"><button class="btn btn-solid btn-sm" type="submit">Save changes</button>${s.studentId ? `<button class="btn btn-outline btn-sm" type="button" id="stuCard">Download ID card</button><button class="btn btn-outline btn-sm" type="button" id="stuCert">Issue certificate</button>` : ""}</div></form>`);
+      <div class="cta-row full"><button class="btn btn-solid btn-sm" type="submit">Save changes</button>${s.studentId ? `<button class="btn btn-outline btn-sm" type="button" id="stuCard">Download membership card</button><button class="btn btn-outline btn-sm" type="button" id="stuCert">Issue certificate</button>` : ""}</div></form>`);
   $("#msForm", dlg).onclick = (ev) => busy(ev.currentTarget, "Preparing…", () => admissionFormPdf(s, admissionBill(pay))).catch((e) => toast(errText(e), "error"));
   if ($("#msProof", dlg)) $("#msProof", dlg).onclick = () => viewProof(s);
   $("#msHist", dlg).onclick = () => showHistory("students", s.id, `${s.name} (${s.studentId || "applicant"})`);
@@ -2399,7 +2435,7 @@ async function openStudent(id) {
   });
   if (s.studentId) {
     $("#stuCard", dlg).onclick = async () => {
-      const cv = document.createElement("canvas"); cv.width = 1012; cv.height = 638;
+      const cv = document.createElement("canvas");
       drawIdCard(cv, s, await loadImage("assets/dsf-logo.png").catch(() => null), safePhoto(s.photo) ? await loadImage(s.photo).catch(() => null) : null);
       cv.toBlob((b) => download(s.studentId + ".png", b), "image/png");
     };
@@ -3119,7 +3155,7 @@ async function letterPdf(rec, t, priv) {
   y = Math.max(y + 20, 650);
   if (y > 742) { doc.addPage(); y = 90; }
   doc.setTextColor(...K); doc.setFont("helvetica", "normal"); doc.setFontSize(10.4); doc.text("For Dreamer Swimming Foundation", R, y, { align: "right" });
-  doc.setLineWidth(0.6); doc.setDrawColor(...K); doc.line(R - 150, y + 40, R, y + 40); doc.text("Director", R - 75, y + 53, { align: "center" });
+  doc.setLineWidth(0.6); doc.setDrawColor(0, 0, 0); doc.setTextColor(0, 0, 0); doc.line(R - 150, y + 40, R, y + 40); doc.text("Director", R - 75, y + 53, { align: "center" }); doc.setDrawColor(...K); doc.setTextColor(...K);
   if (rec.kind === "joining") { doc.line(L, y + 40, L + 170, y + 40); doc.text("Accepted: signature of employee", L + 85, y + 53, { align: "center" }); doc.setFontSize(9); doc.text("Date: ____________", L, y + 70); }
   const pages = doc.getNumberOfPages();
   for (let i = 1; i <= pages; i++) {
