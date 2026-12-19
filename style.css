@@ -1494,3 +1494,22 @@ body:has(#app[data-portal="admin"]) .action-bar{ display:none; }
 .open-out p{ margin:6px 0; }
 .gbtn.gbtn-quiet{ opacity:0.75; transform:scale(0.94); }
 .open-out a.btn-coral{ color:#fff; text-decoration:none; }
+
+/* ===== v3.5.1 — readable coral (white text ≥ 4.5:1, WCAG AA) + WhatsApp prompt ===== */
+:root{ --coral-btn:#CF4426; --coral-btn-hover:#B03518; --coral-dark:#B8381B; }
+.btn-coral, .nav-cta .btn-solid, .skip-link, .action-bar .ab-main, .fold-plus{ background:var(--coral-btn); }
+.btn-coral{ box-shadow:0 10px 24px -8px rgba(207,68,38,0.5); }
+.action-bar .ab-main{ border-color:var(--coral-btn); }
+.btn-coral:hover, .nav-cta .btn-solid:hover, .action-bar .ab-main:hover{ background:var(--coral-btn-hover); }
+.btn-wa{ background:#0E7A5F; color:#fff; border:1px solid #0E7A5F; }
+.btn-wa:hover{ background:#0A604B; color:#fff; }
+.wa-prompt{ position:fixed; right:16px; bottom:16px; z-index:1200; width:min(360px, calc(100vw - 32px)); background:#fff; color:#06222B;
+  border:1px solid rgba(14,122,95,0.35); border-left:5px solid #0E7A5F; border-radius:16px; padding:14px 16px 12px;
+  box-shadow:0 18px 40px -12px rgba(6,34,43,0.35); display:grid; gap:4px; animation:waIn .25s ease; }
+.wa-prompt[hidden]{ display:none; }
+.wa-prompt small{ color:#4b6067; }
+.wa-prompt .wa-text{ margin:6px 0 4px; font-size:.85rem; white-space:pre-line; max-height:140px; overflow:auto; background:#F3F8F7; border-radius:10px; padding:8px 10px; }
+.wa-prompt .wa-x{ position:absolute; top:6px; right:8px; border:0; background:none; font-size:1.4rem; line-height:1; color:#4b6067; cursor:pointer; padding:4px 8px; }
+.wa-prompt .cta-row{ margin:4px 0 0; gap:10px; align-items:center; }
+@keyframes waIn{ from{ opacity:0; transform:translateY(10px); } to{ opacity:1; transform:none; } }
+@media (prefers-reduced-motion:reduce){ .wa-prompt{ animation:none; } }

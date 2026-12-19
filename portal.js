@@ -9,11 +9,12 @@ const FBC = CFG.firebase || {};
 const root = document.getElementById("app");
 const KIND = root ? root.dataset.portal : "";
 
-const APP_VERSION = "3.5.0";
+const APP_VERSION = "3.5.1";
 const RULES_VERSION = "v3-4";   // must match match /rulescheck/{v} in firestore.rules
 // addresses the site used before dreamerswimmingfoundation.org (printed QR posters still point there)
 const OLD_ORIGINS = ["https://raja2025-tech.github.io", "https://dreamerswimmingfoundation.github.io"];
 const CHANGELOG = [
+  ["3.5.1", "WhatsApp: after approving an admission, verifying or rejecting a payment, recording a cash payment or changing a batch, a ready message for the parent pops up — one tap opens WhatsApp. Coral buttons are darker so their text is easier to read."],
   ["3.5.0", "Built to last: lists load only current students and the last 13 months of payments (older ones on request), so the portal stays fast and within the free Firebase limits as years of data build up. Autopilot trims screenshots of settled payments after 90 days and keeps student names out of the public run logs."],
   ["3.4.6", "Sign-in inside other apps' browsers (QR-scanner apps, WhatsApp, Facebook): the page now says so and offers Open in Chrome / Copy link, instead of Google's “The requested action is invalid”."],
   ["3.4.0", "Batches tab: up to 20 students per batch (changeable), trainers assigned to batches, batch confirmed at approval and change requests from students. Trainer portal with QR check-in and attendance calendar; trainer attendance in the Staff tab. Packages hold only fees. Number boxes no longer change with the mouse wheel. Test payments can be cleared once before going live."],
@@ -152,6 +153,22 @@ async function publishSite(extra = {}) {
 }
 async function getSite() { try { const d = await F.getDoc(F.doc(db, "public", "site")); return d.exists() ? d.data() : {}; } catch (e) { return {}; } }
 const waLink = (phone, text) => `https://wa.me/91${String(phone || "").replace(/\D/g, "").slice(-10)}?text=${encodeURIComponent(text)}`;
+const PORTAL_URL = "https://dreamerswimmingfoundation.org/student";
+const waOk = (phone) => String(phone || "").replace(/\D/g, "").length >= 10;
+// After an admin action: a small card offering a ready WhatsApp message to the parent (one tap; the admin presses Send in WhatsApp).
+function waPrompt(s, text, title) {
+  if (!s || !waOk(s.phone)) return;
+  let c = $("#waPrompt");
+  if (!c) { c = document.createElement("div"); c.id = "waPrompt"; c.className = "wa-prompt"; c.setAttribute("role", "dialog"); c.setAttribute("aria-label", "Send on WhatsApp"); document.body.appendChild(c); }
+  c.innerHTML = `<button type="button" class="wa-x" aria-label="Close">×</button><b>${esc(title || "Tell the parent on WhatsApp")}</b><small>${esc(s.name)} · ${esc(s.phone)}</small>
+    <p class="wa-text">${esc(text)}</p><div class="cta-row"><a class="btn btn-wa btn-sm" target="_blank" rel="noopener" href="${waLink(s.phone, text)}">Send on WhatsApp</a><button type="button" class="btn-link" data-wacopy>Copy text</button></div>`;
+  c.hidden = false;
+  const close = () => { c.hidden = true; clearTimeout(waPrompt._t); };
+  $(".wa-x", c).onclick = close; $("a", c).addEventListener("click", () => setTimeout(close, 300));
+  $("[data-wacopy]", c).onclick = (ev) => navigator.clipboard && navigator.clipboard.writeText(text).then(() => { ev.target.textContent = "Copied"; });
+  clearTimeout(waPrompt._t); waPrompt._t = setTimeout(close, 45000);
+}
+const WA_SIGN = "\n\n— Dreamer Swimming Foundation, Barasat";
 
 
 // ---------- version history: every staff change keeps the old values (audit trail, cannot be edited or deleted)
@@ -1973,8 +1990,9 @@ async function tApplications(p) {
       const cnt = batchCounts(await students(true), s.id);
       if (batchFull(f.batch.value, cnt)) return formError(f, `${f.batch.value} already has ${cnt[f.batch.value]} students (limit ${batchInfo(f.batch.value).cap}). Choose another batch, or raise the limit in Batches.`);
       try {
-        await busy(f.querySelector("[type=submit]"), "Approving…", () => approve(s, { program: f.program.value, pkg: f.pkg.value, batch: f.batch.value, validTill: f.validTill.value || (sessionOpen(A.session) ? A.session.end : plusMonths(istDay(), A.portal.validityMonths)) }, f.verifyFee && f.verifyFee.checked));
+        const sid = await busy(f.querySelector("[type=submit]"), "Approving…", () => approve(s, { program: f.program.value, pkg: f.pkg.value, batch: f.batch.value, validTill: f.validTill.value || (sessionOpen(A.session) ? A.session.end : plusMonths(istDay(), A.portal.validityMonths)) }, f.verifyFee && f.verifyFee.checked));
         toast(s.name + " approved."); tApplications(p);
+        waPrompt({ name: s.name, phone: s.phone }, `Hello ${s.name}, your admission at Dreamer Swimming Foundation is approved. 🎉\nStudent ID: ${sid || "-"}\nBatch: ${f.batch.value}\nOpen your portal for your ID card, fees and attendance: ${PORTAL_URL}${WA_SIGN}`, "Admission approved — tell the parent");
       } catch (e) { formError(f, errText(e)); }
     });
     $("[data-reject]", card).onclick = () => { $(".reject-box", card).hidden = false; f.reason.focus(); };
@@ -1982,7 +2000,8 @@ async function tApplications(p) {
     $("[data-form]", card).onclick = (ev) => busy(ev.currentTarget, "Preparing…", () => admissionFormPdf(s, admissionBill(pay.filter((x) => x.uid === s.id)))).catch((e) => toast(errText(e), "error"));
     $("[data-reject-go]", card).onclick = async (ev) => {
       logAct("Rejected application", s.name, f.reason.value);
-      try { await busy(ev.currentTarget, "Saving…", () => F.updateDoc(F.doc(db, "students", s.id), { status: "rejected", rejectReason: f.reason.value.trim(), reviewedBy: user.email, updatedAt: F.serverTimestamp() })); toast("Application rejected."); tApplications(p); }
+      try { await busy(ev.currentTarget, "Saving…", () => F.updateDoc(F.doc(db, "students", s.id), { status: "rejected", rejectReason: f.reason.value.trim(), reviewedBy: user.email, updatedAt: F.serverTimestamp() })); toast("Application rejected."); tApplications(p);
+        waPrompt({ name: s.name, phone: s.phone }, `Hello ${s.name}, we could not approve your application right now.${f.reason.value.trim() ? "\nReason: " + f.reason.value.trim() : ""}\nYou can update it and send it again from ${PORTAL_URL}, or reply here.${WA_SIGN}`, "Application rejected — tell the applicant"); }
       catch (e) { formError(f, errText(e)); }
     };
   });
@@ -2061,6 +2080,7 @@ async function chargesBlock(box, stl, reload) {
         const bill = await busy($("#cg_go"), "Saving…", async () => { await F.setDoc(ref, pay); return verifyPayment(ref.id); });
         logAct("Recorded office payment", `${s0.name} (${s0.studentId})`, `${pay.purpose} · ${money(amount)} · Bill No. ${bill}`);
         toast(`Payment recorded · Bill No. ${bill}.`);
+        waPrompt(s0, `Hello ${s0.name}, we have received ${money(amount)} (${pay.purpose}). Bill No. ${bill}. Thank you! The receipt is in your portal: ${PORTAL_URL}${WA_SIGN}`, "Payment received — send the receipt note");
         A.payments = null; const x = Object.assign({ id: ref.id }, pay, { status: "verified", billNo: bill, verifiedAt: new Date(), createdAt: new Date(), verifierName: (A.staff && A.staff.name) || "" });
         await receiptPdf(x, s0).catch(() => {});
       } else {
@@ -2087,7 +2107,7 @@ async function chargesBlock(box, stl, reload) {
         const ref = F.doc(F.collection(db, "payments"));
         const pay = { uid: c.uid, name: c.name, studentId: c.studentId || "", purpose: purposeOf(c.items, c.note), items: c.items, amount: c.amount, method: "cash", status: "pending", chargeId: c.id, recordedBy: (user.email || "").toLowerCase(), createdAt: F.serverTimestamp() };
         const bill = await busy(b, "Saving…", async () => { await F.setDoc(ref, pay); return verifyPayment(ref.id); });
-        logAct("Recorded office payment", `${c.name} (${c.studentId})`, `${pay.purpose} · ${money(c.amount)} · Bill No. ${bill}`); toast(`Received · Bill No. ${bill}.`); A.payments = null; reload();
+        logAct("Recorded office payment", `${c.name} (${c.studentId})`, `${pay.purpose} · ${money(c.amount)} · Bill No. ${bill}`); toast(`Received · Bill No. ${bill}.`); waPrompt({ name: c.name, phone: st.phone }, `Hello ${c.name}, we have received ${money(c.amount)} in cash (${pay.purpose}). Bill No. ${bill}. Thank you!${WA_SIGN}`, "Payment received — send the receipt note"); A.payments = null; reload();
       } catch (e) { toast(errText(e), "error"); }
     };
     $("[data-dwaive]", r).onclick = async (ev) => {
@@ -2205,7 +2225,14 @@ async function tPayments(p, older) {
   $$("[data-rc]", p).forEach((b) => (b.onclick = () => busy(b, "…", async () => { const x = pay.find((y) => y.id === b.dataset.rc); const st = await findStudent(x.uid); await receiptPdf(x, st); }).catch((e) => toast(errText(e), "error"))));
   $$("[data-ok],[data-no]", p).forEach((b) => (b.onclick = async () => {
     const id = b.closest("[data-id]").dataset.id, ok = b.hasAttribute("data-ok");
-    try { await busy(b, "…", () => setStatus([id], ok)); toast(ok ? "Payment verified." : "Payment rejected."); tPayments(p); }
+    try {
+      await busy(b, "…", () => setStatus([id], ok)); toast(ok ? "Payment verified." : "Payment rejected."); tPayments(p);
+      const x = pay.find((y) => y.id === id), st = x && await findStudent(x.uid).catch(() => null);
+      if (x && st) waPrompt({ name: x.name, phone: st.phone }, ok
+        ? `Hello ${x.name}, we have received your payment of ${money(x.amount)}${x.purpose ? " (" + x.purpose + ")" : ""}. Thank you! Your receipt is ready in the portal: ${PORTAL_URL}${WA_SIGN}`
+        : `Hello ${x.name}, we could not verify your payment of ${money(x.amount)}${x.utr ? " (UTR " + x.utr + ")" : ""}. Please check it in your UPI app and submit again from ${PORTAL_URL}, or reply here.${WA_SIGN}`,
+        ok ? "Payment verified — send a thank-you" : "Payment rejected — tell the parent");
+    }
     catch (e) { toast(errText(e), "error"); }
   }));
   $$("[data-copy]", p).forEach((b) => (b.onclick = () => { navigator.clipboard && navigator.clipboard.writeText(b.dataset.copy).then(() => { b.textContent = "Copied"; setTimeout(() => (b.textContent = "Copy"), 1500); }); }));
@@ -2797,7 +2824,7 @@ async function tBatches(p) {
         if (x.studentId) bt.set(F.doc(db, "roster", x.id), { batch: x.batchReq }, { merge: true });
         await bt.commit();
         logAct("Changed batch", `${x.name} (${x.studentId})`, `${x.batch || "-"} → ${x.batchReq}`);
-      }).then(() => { toast(`${x.name} moved to ${x.batchReq}.`); tBatches(p); }).catch((e) => toast(errText(e), "error"));
+      }).then(() => { toast(`${x.name} moved to ${x.batchReq}.`); waPrompt(x, `Hello ${x.name}, your batch is changed to ${x.batchReq} as you asked. Please come at the new time from your next class.${WA_SIGN}`, "Batch changed — tell the parent"); tBatches(p); }).catch((e) => toast(errText(e), "error"));
       $("[data-no]", r).onclick = (ev) => busy(ev.currentTarget, "…", () => F.updateDoc(F.doc(db, "students", x.id), { batchReq: "", updatedAt: F.serverTimestamp() }))
         .then(() => { logAct("Declined batch change", `${x.name} (${x.studentId})`, x.batchReq); toast("Request declined."); tBatches(p); }).catch((e) => toast(errText(e), "error"));
     });
