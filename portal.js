@@ -9,11 +9,12 @@ const FBC = CFG.firebase || {};
 const root = document.getElementById("app");
 const KIND = root ? root.dataset.portal : "";
 
-const APP_VERSION = "3.5.4";
+const APP_VERSION = "3.5.5";
 const RULES_VERSION = "v3-5";   // must match match /rulescheck/{v} in firestore.rules
 // addresses the site used before dreamerswimmingfoundation.org (printed QR posters still point there)
 const OLD_ORIGINS = ["https://raja2025-tech.github.io", "https://dreamerswimmingfoundation.github.io"];
 const CHANGELOG = [
+  ["3.5.5", "Small fixes in downloads: a table heading in “My data” no longer sits alone at the bottom of a page; certificates always show their heading."],
   ["3.5.4", "Fee head spelled “Swimmer Development Fund” on receipts, dues and payment forms (older receipts show the new spelling too)."],
   ["3.5.3", "Student ID is now the Membership Card, same layout as the printed card (name, guardian, address, date of birth, admission date, roll no., time, section, renewal date). “Rs. 30/-” removed from the admission form. Director’s signature line is black on every card, form, receipt, letter and certificate."],
   ["3.5.2", "Google reviews without paying: the daily check can read them free through the Google Business Profile API, or use the rating and reviews typed in Settings → Google reviews. The check never fails the day — Settings shows when it last ran and from where."],
@@ -1261,13 +1262,13 @@ async function myDataPdf(me, att, pay, certs) {
   };
   header.logo = await imgToDataUrl("assets/dsf-logo.png").catch(() => null);
   const ensure = (h) => { if (y + h > 280) { doc.addPage(); header(); } };
-  const section = (title) => { ensure(16); y += 4; doc.setFont("helvetica", "bold"); doc.setFontSize(12); doc.setTextColor(...TEAL); doc.text(title, M, y); y += 2; doc.setDrawColor(47, 217, 196); doc.setLineWidth(0.6); doc.line(M, y, W - M, y); y += 6; doc.setTextColor(...NAVY); };
+  const section = (title) => { ensure(36); y += 4; doc.setFont("helvetica", "bold"); doc.setFontSize(12); doc.setTextColor(...TEAL); doc.text(title, M, y); y += 2; doc.setDrawColor(47, 217, 196); doc.setLineWidth(0.6); doc.line(M, y, W - M, y); y += 6; doc.setTextColor(...NAVY); };
   const table = (cols, rows, widths) => {
     const line = (cells, bold) => {
       doc.setFont("helvetica", bold ? "bold" : "normal"); doc.setFontSize(9);
       const wrapped = cells.map((c, i) => doc.splitTextToSize(txt(c), widths[i] - 2));
       const h = Math.max(...wrapped.map((w) => w.length)) * 4.2 + 2;
-      ensure(h); let x = M;
+      ensure(bold ? h + 14 : h); let x = M;   // a header row never sits alone at the bottom of a page
       wrapped.forEach((w, i) => { doc.text(w, x, y); x += widths[i]; });
       y += h; if (!bold) { doc.setDrawColor(225, 235, 236); doc.setLineWidth(0.2); doc.line(M, y - 2.5, W - M, y - 2.5); }
     };
@@ -1298,7 +1299,7 @@ async function myDataPdf(me, att, pay, certs) {
   table(["Date", "For", "Amount", "Method", "Status"], pay.slice().sort((a, b) => (toDate(b.createdAt) || 0) - (toDate(a.createdAt) || 0)).map((p) =>
     [fmtDate(p.createdAt), p.purpose + (p.billNo ? " (Bill " + p.billNo + ")" : ""), "Rs. " + Number(p.amount || 0).toLocaleString("en-IN"), p.method === "upi" ? "UPI " + (p.utr || "") : "Cash", st(p.status)]), [28, 50, 26, 46, 28]);
   section("Certificates");
-  table(["Number", "Certificate", "Issued", "Status"], certs.map((c) => [c.id, `${c.heading}: ${c.title}`, fmtDate(c.issuedOn), st(c.status)]), [40, 90, 28, 20]);
+  table(["Number", "Certificate", "Issued", "Status"], certs.map((c) => [c.id, `${c.heading || (CERT_KINDS[c.kind] || {}).heading || "Certificate"}: ${c.title}`, fmtDate(c.issuedOn), st(c.status)]), [40, 90, 28, 20]);
   section("How we use this data");
   doc.setFont("helvetica", "normal"); doc.setFontSize(9);
   const note = doc.splitTextToSize(`We use these details only to run your training: admission, fees, attendance, certificates and emergencies. Trainers see only your name, student ID, program, batch and attendance. Location is checked only when you scan the check-in QR, and a check-in is saved only when you are within ${CHECKIN_RADIUS_M} m of the pool. Full policy: ` + new URL("privacy", location.href).href, W - 2 * M);
@@ -1586,7 +1587,7 @@ async function downloadCertificate(c) {
   g.textAlign = "center"; g.fillStyle = "#04222E";
   g.font = `700 40px ${F1}`; g.fillText("DREAMER SWIMMING FOUNDATION", W / 2, 360);
   g.font = `400 26px ${F1}`; g.fillStyle = "#0B6E82"; g.fillText("Barasat, Kolkata", W / 2, 400);
-  g.fillStyle = "#04222E"; g.font = `italic 700 86px ${SERIF}`; g.fillText(c.heading, W / 2, 530);
+  g.fillStyle = "#04222E"; g.font = `italic 700 86px ${SERIF}`; g.fillText(c.heading || (CERT_KINDS[c.kind] || {}).heading || "Certificate", W / 2, 530);
   g.font = `400 34px ${F1}`; g.fillStyle = "#33555F"; g.fillText("This is to certify that", W / 2, 620);
   fitText(g, c.name, W - 400, 92, 700, SERIF); g.fillStyle = "#04222E"; g.fillText(c.name, W / 2, 730);
   g.strokeStyle = "#2FD9C4"; g.lineWidth = 3; g.beginPath(); g.moveTo(W / 2 - 520, 760); g.lineTo(W / 2 + 520, 760); g.stroke();
