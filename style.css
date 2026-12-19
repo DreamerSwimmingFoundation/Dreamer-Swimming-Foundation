@@ -1490,3 +1490,7 @@ body:has(#app[data-portal="admin"]) .action-bar{ display:none; }
 /* readability: footer credit and links inside the dark call-to-action box */
 .dev-credit{ color:#93a4aa; }
 .seo-cta a:not(.btn){ color:#fff; text-decoration:underline; text-underline-offset:3px; font-weight:600; }
+.open-out{ text-align:left; margin:12px 0; }
+.open-out p{ margin:6px 0; }
+.gbtn.gbtn-quiet{ opacity:0.75; transform:scale(0.94); }
+.open-out a.btn-coral{ color:#fff; text-decoration:none; }

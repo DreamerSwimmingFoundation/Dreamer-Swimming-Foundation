@@ -9,11 +9,12 @@ const FBC = CFG.firebase || {};
 const root = document.getElementById("app");
 const KIND = root ? root.dataset.portal : "";
 
-const APP_VERSION = "3.4.5";
+const APP_VERSION = "3.4.6";
 const RULES_VERSION = "v3-4";   // must match match /rulescheck/{v} in firestore.rules
 // addresses the site used before dreamerswimmingfoundation.org (printed QR posters still point there)
 const OLD_ORIGINS = ["https://raja2025-tech.github.io", "https://dreamerswimmingfoundation.github.io"];
 const CHANGELOG = [
+  ["3.4.6", "Sign-in inside other apps' browsers (QR-scanner apps, WhatsApp, Facebook): the page now says so and offers Open in Chrome / Copy link, instead of Google's “The requested action is invalid”."],
   ["3.4.0", "Batches tab: up to 20 students per batch (changeable), trainers assigned to batches, batch confirmed at approval and change requests from students. Trainer portal with QR check-in and attendance calendar; trainer attendance in the Staff tab. Packages hold only fees. Number boxes no longer change with the mouse wheel. Test payments can be cleared once before going live."],
   ["3.3.0", "3-day / 5-day batch packages with their own fees and custom batch times, driving licence as age proof, office charges (certificate, ID card re-issue, experience certificate and more) with dues for students, staff profiles with CV, joining letter, experience and relieving letters and staff ID card."],
   ["3.2.1", "AI insights wait and retry when Google Gemini is busy, then try a lighter model; a busy Gemini no longer marks Autopilot as failed."],
@@ -268,7 +269,8 @@ function errText(e) {
   if (c === "permission-denied" || c === "firestore/permission-denied") return "You don't have permission to do that. If this keeps happening, contact the office.";
   if (c.includes("unavailable") || c.includes("network")) return "No connection. Check your internet and try again.";
   if (c === "auth/popup-closed-by-user" || c === "auth/cancelled-popup-request") return "Sign-in was cancelled.";
-  if (c === "auth/popup-blocked") return "Your browser blocked the sign-in window. Allow pop-ups for this site and try again.";
+  if (c === "auth/popup-blocked") return "Your browser blocked the sign-in window. Allow pop-ups for this site, or open the page in Chrome / Safari, and try again.";
+  if (c === "auth/operation-not-supported-in-this-environment" || c === "auth/web-storage-unsupported") return "Google sign-in doesn't work in this app's browser. Open the page in Chrome or Safari.";
   if (c === "auth/unauthorized-domain") return "This website address is not yet allowed to sign in. The site admin must add it in Firebase: Authentication → Settings → Authorized domains.";
   if (c === "auth/operation-not-allowed") return "Google sign-in is not switched on yet. The site admin must enable it in Firebase: Authentication → Sign-in method.";
   if (c === "auth/network-request-failed") return "No connection. Check your internet and try again.";
@@ -347,20 +349,43 @@ async function boot() {
 
 const G_LOGO = `<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9 3.5l6.7-6.7C35.6 2.4 30.2 0 24 0 14.6 0 6.6 5.4 2.7 13.3l7.8 6.1C12.4 13.7 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.3-4.6 6.9l7.5 5.8c4.4-4 6.8-10 6.8-17.2z"/><path fill="#FBBC05" d="M10.5 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.8-6.1C1 16.6 0 20.2 0 24s1 7.4 2.7 10.7l7.8-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.5-5.8c-2.1 1.4-4.8 2.3-8.4 2.3-6.3 0-11.6-4.2-13.5-10l-7.8 6.1C6.6 42.6 14.6 48 24 48z"/></svg>`;
 
+// Google sign-in doesn't work inside apps' built-in browsers (QR-scanner apps, WhatsApp, Facebook, Instagram…):
+// the sign-in window opens but Firebase shows "The requested action is invalid". Detect them and send people to Chrome / Safari.
+function inAppBrowser() {
+  const ua = navigator.userAgent || "";
+  if (/FBAN|FBAV|FB_IAB|Instagram|WhatsApp|Line\/|Snapchat|Twitter|LinkedInApp|MicroMessenger|Telegram|Truecaller|GSA\/|; wv\)/i.test(ua)) return true;
+  if (/Android/i.test(ua) && /Version\/[\d.]+/.test(ua) && /Chrome\/[\d.]+/.test(ua)) return true;          // Android WebView
+  if (/iPhone|iPad|iPod/i.test(ua) && !/Safari\//.test(ua)) return true;                                     // iOS in-app WebView
+  return false;
+}
+function openOutsideHtml() {
+  const android = /Android/i.test(navigator.userAgent || "");
+  const here = location.href, intent = `intent://${location.host}${location.pathname}${location.search}${location.hash}#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=${encodeURIComponent(here)};end`;
+  return `<div class="callout warn open-out"><b>Open this page in ${android ? "Chrome" : "Safari"} to sign in.</b>
+    <p>You're inside another app's built-in browser (for example a QR-scanner app or WhatsApp). Google doesn't allow sign-in there.</p>
+    <div class="cta-row">${android ? `<a class="btn btn-coral" href="${esc(intent)}">Open in Chrome</a>` : ""}<button type="button" class="btn btn-outline" data-copylink>Copy link</button></div>
+    <p class="form-note">${android ? "Or tap ⋮ (top right) → “Open in Chrome / browser”." : "Or tap the ⋯ / share button → “Open in Safari”."} Next time, scan the QR code with your phone's camera or Google Lens instead of a QR-scanner app.</p></div>`;
+}
+function wireOpenOutside(box) {
+  $$("[data-copylink]", box).forEach((b) => (b.onclick = async () => {
+    try { await navigator.clipboard.writeText(location.href); toast("Link copied. Paste it in Chrome or Safari."); }
+    catch (e) { prompt("Copy this link and open it in Chrome or Safari:", location.href); }
+  }));
+}
 function signInView() {
   const t = {
     student: ["Sign in to the Student portal", "New students can apply after signing in. Existing students can download their ID card, see attendance and pay fees."],
     admin: ["Staff sign in", "Use the Google account your administrator added as staff."],
     attend: ["Sign in to check in", "Sign in with the Google account you applied with. After signing in, your attendance is marked automatically."],
   }[KIND];
-  const inApp = /FBAN|FBAV|Instagram|WhatsApp|Line\/|; wv\)|GSA\//i.test(navigator.userAgent);
+  const inApp = inAppBrowser();
   root.innerHTML = `
     <div class="form-card signin-card">
       <h3>${esc(t[0])}</h3>
       <p class="form-note">${esc(t[1])}</p>
       ${blockedMsg ? `<p class="callout bad" role="alert">${blockedMsg}</p>` : ""}
-      ${inApp ? `<p class="callout warn">You seem to be inside an app's built-in browser. Google sign-in may not work here. Open this page in Chrome or Safari.</p>` : ""}
-      <button type="button" class="gbtn" id="gSignIn">${G_LOGO}<span>Continue with Google</span></button>
+      <div id="openOut">${inApp ? openOutsideHtml() : ""}</div>
+      <button type="button" class="gbtn${inApp ? " gbtn-quiet" : ""}" id="gSignIn">${G_LOGO}<span>${inApp ? "Try to sign in here anyway" : "Continue with Google"}</span></button>
       ${KIND === "admin" ? `<label class="keep"><input type="checkbox" id="keepIn"> Keep me signed in on this device <span class="hint">(only on your own phone or computer)</span></label>` : ""}
       <p class="form-note small">We only use your Google name and email to sign you in. See our <a href="privacy">Privacy policy</a>.</p>
     </div>`;
@@ -373,8 +398,17 @@ function signInView() {
     const p = new F.GoogleAuthProvider(); p.setCustomParameters({ prompt: "select_account" });
     blockedMsg = "";
     try { await busy(btn, "Opening Google…", () => F.signInWithPopup(auth, p)); }
-    catch (e) { formError($(".signin-card"), errText(e)); }
+    catch (e) {
+      const c = String(e.code || "");
+      // sign-in can't work in this browser: show how to open the page in Chrome / Safari
+      if (/operation-not-supported|web-storage-unsupported|popup-blocked|internal-error|disallowed/.test(c) || inAppBrowser()) {
+        $("#openOut").innerHTML = openOutsideHtml(); wireOpenOutside($("#openOut"));
+        $("#openOut").scrollIntoView({ block: "center" });
+      }
+      formError($(".signin-card"), errText(e));
+    }
   };
+  wireOpenOutside(root);
 }
 
 function accountBar(extra = "", name = null, isNew = false) {
