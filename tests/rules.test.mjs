@@ -87,6 +87,7 @@ await t("a student can submit a UPI payment", () => assertSucceeds(setDoc(doc(ST
 await t("the same UTR can't be submitted twice", () => assertFails(setDoc(doc(STU(), "payments/upi_431234567890"), PAY())));
 await t("payment id must match the UTR", () => assertFails(setDoc(doc(STU(), "payments/upi_431234567899"), PAY({ utr: "431234567891" }))));
 await t("UTR must be 12 digits", () => assertFails(setDoc(doc(STU(), "payments/upi_12345"), PAY({ utr: "12345" }))));
+await t("“Swimmer Development Fund” head is accepted", () => assertSucceeds(setDoc(doc(STU(), "payments/upi_431234567893"), PAY({ utr: "431234567893", purpose: "Swimmer Development Fund", items: { "Swimmer Development Fund": 200 }, amount: 200 }))));
 await t("unknown fee head is refused", () => assertFails(setDoc(doc(STU(), "payments/upi_431234567892"), PAY({ utr: "431234567892", items: { Bonus: 5 } }))));
 await t("a student can't mark a payment as verified", () => assertFails(setDoc(doc(STU(), "payments/upi_431234567893"), PAY({ utr: "431234567893", status: "verified" }))));
 await t("a student can't verify their own payment later", () => assertFails(updateDoc(doc(STU(), "payments/upi_431234567890"), { status: "verified" })));
@@ -305,7 +306,7 @@ await t("…but not for a future day", () => { const tm = istDay(new Date(Date.n
 await t("trainers can't mark themselves by hand", () => assertFails(setDoc(doc(TRN(), "staff_attendance/coach@gmail.com_" + YEST + "x"), { mail: "coach@gmail.com", name: "Coach", day: YEST, at: serverTimestamp(), method: "manual", markedBy: "coach@gmail.com" })));
 await t("admin can read all trainer attendance", () => assertSucceeds(getDocs(collection(ADM(), "staff_attendance"))));
 
-await t("the portal can see that the current rules are published", () => assertSucceeds(getDoc(doc(ADM(), "rulescheck/v3-4"))));
+await t("the portal can see that the current rules are published", () => assertSucceeds(getDoc(doc(ADM(), "rulescheck/v3-5"))));
 await t("an old rules version check is refused", () => assertFails(getDoc(doc(ADM(), "rulescheck/v3-3"))));
 
 await env.cleanup();

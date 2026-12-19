@@ -85,7 +85,7 @@ Check these in order:
 ## Admission form, receipts and the attendance QR
 
 - **Admission form** has the same fields as the printed BDSF form, plus an age proof (Aadhaar card, birth certificate, voter card or driving licence, as a photo or a PDF up to 700 KB). Swimmers must be 5 or older; the database enforces this too. Students and admins can download the filled form as a PDF in the same layout as the paper form. Admins see the age proof in **Applications** and can delete it after checking (privacy).
-- **Receipts**: payments use the bill-book heads (Admission Fees, Subscription, Development Fund, Donation, Swimer Development Fund, Annual Meet, Service Charge). Verifying a payment gives it the next bill number and the student can download the receipt in the bill-book layout. Set **Settings → Next bill number** once to continue from the paper book.
+- **Receipts**: payments use the bill-book heads (Admission Fees, Subscription, Development Fund, Donation, Swimmer Development Fund, Annual Meet, Service Charge). Verifying a payment gives it the next bill number and the student can download the receipt in the bill-book layout. Set **Settings → Next bill number** once to continue from the paper book.
 - **Attendance QR**: Staff portal → Attendance → **Create check-in QR** (once), then stand next to where the poster will hang and tap **Set check-in point here**. Download the poster PDF and put it up. Students scan it from the Student portal; it counts only within 20 m of that point. Use **Replace QR** if the poster is copied.
 
 ## Packages, office charges and staff letters (v3.3)

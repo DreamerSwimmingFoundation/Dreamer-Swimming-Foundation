@@ -9,11 +9,12 @@ const FBC = CFG.firebase || {};
 const root = document.getElementById("app");
 const KIND = root ? root.dataset.portal : "";
 
-const APP_VERSION = "3.5.3";
-const RULES_VERSION = "v3-4";   // must match match /rulescheck/{v} in firestore.rules
+const APP_VERSION = "3.5.4";
+const RULES_VERSION = "v3-5";   // must match match /rulescheck/{v} in firestore.rules
 // addresses the site used before dreamerswimmingfoundation.org (printed QR posters still point there)
 const OLD_ORIGINS = ["https://raja2025-tech.github.io", "https://dreamerswimmingfoundation.github.io"];
 const CHANGELOG = [
+  ["3.5.4", "Fee head spelled “Swimmer Development Fund” on receipts, dues and payment forms (older receipts show the new spelling too)."],
   ["3.5.3", "Student ID is now the Membership Card, same layout as the printed card (name, guardian, address, date of birth, admission date, roll no., time, section, renewal date). “Rs. 30/-” removed from the admission form. Director’s signature line is black on every card, form, receipt, letter and certificate."],
   ["3.5.2", "Google reviews without paying: the daily check can read them free through the Google Business Profile API, or use the rating and reviews typed in Settings → Google reviews. The check never fails the day — Settings shows when it last ran and from where."],
   ["3.5.1", "WhatsApp: after approving an admission, verifying or rejecting a payment, recording a cash payment or changing a batch, a ready message for the parent pops up — one tap opens WhatsApp. Coral buttons are darker so their text is easier to read."],
@@ -33,7 +34,7 @@ const CHANGELOG = [
 const POOL = { lat: 22.7258249, lng: 88.476228 };      // default check-in point until an admin sets it at the pool
 const CHECKIN_RADIUS_M = 20;                            // keep in sync with firestore.rules
 // fee heads, exactly as printed in the BDSF bill book
-const BILL_HEADS = ["Admission Fees", "Subscription", "Development Fund", "Donation", "Swimer Development Fund", "Annual Meet", "Service Charge"];
+const BILL_HEADS = ["Admission Fees", "Subscription", "Development Fund", "Donation", "Swimmer Development Fund", "Annual Meet", "Service Charge"];
 // office charges added in 3.3 (keep in sync with firestore.rules)
 const EXTRA_HEADS = ["Certificate Issue Charge", "ID Card Re-issue Charge", "Experience Certificate Charge", "Other Charges"];
 const HEADS = BILL_HEADS.concat(EXTRA_HEADS);
@@ -226,7 +227,8 @@ function ageOn(dob) {
 }
 // a payment's fee heads ({head: rupees}); older payments only have a purpose text
 function payItems(p) {
-  if (p.items && typeof p.items === "object") return p.items;
+  // receipts made before v3.5.4 used the misspelt head "Swimer Development Fund"
+  if (p.items && typeof p.items === "object") { if (!("Swimer Development Fund" in p.items)) return p.items; const o = {}; for (const [k, v] of Object.entries(p.items)) o[k === "Swimer Development Fund" ? "Swimmer Development Fund" : k] = v; return o; }
   const head = /^Admission/i.test(p.purpose || "") ? "Admission Fees" : /^(Monthly|Subscription)/i.test(p.purpose || "") ? "Subscription" : "Service Charge";
   return { [head]: p.amount };
 }

@@ -78,8 +78,9 @@ service cloud.firestore {
     function proofTypes() { return ['Aadhaar card', 'Birth certificate', 'Voter card', 'Driving licence']; }
     // fee heads: the seven printed bill-book heads plus the office charges (keep in sync with portal.js HEADS)
     function feeHeads() {
-      return ['Admission Fees', 'Subscription', 'Development Fund', 'Donation', 'Swimer Development Fund', 'Annual Meet', 'Service Charge',
-              'Certificate Issue Charge', 'ID Card Re-issue Charge', 'Experience Certificate Charge', 'Other Charges'];
+      return ['Admission Fees', 'Subscription', 'Development Fund', 'Donation', 'Swimmer Development Fund', 'Annual Meet', 'Service Charge',
+              'Certificate Issue Charge', 'ID Card Re-issue Charge', 'Experience Certificate Charge', 'Other Charges',
+              'Swimer Development Fund'];   // old spelling, kept so records made before v3.5.4 stay valid
     }
     function itemsOk(d) { return d.items is map && d.items.size() >= 1 && d.items.keys().hasOnly(feeHeads()); }
     function jpegPhoto(v) { return v is string && v.size() > 100 && v.size() <= 80000 && v.matches('^data:image/jpeg;base64,[A-Za-z0-9+/=]+$'); }
@@ -434,7 +435,7 @@ service cloud.firestore {
 
     // ---------- lets the Staff portal check that these rules (this version) are published ----------
     match /rulescheck/{v} {
-      allow get: if signedIn() && v == 'v3-4';
+      allow get: if signedIn() && v == 'v3-5';
     }
 
     // ---------- settings & counters ----------
