@@ -1700,7 +1700,7 @@ html.lang-bn .next-skill .hint{ text-transform:none; letter-spacing:0; }
 .trial-step h3{ display:flex; align-items:center; gap:10px; margin-bottom:6px; }
 .step-no{ display:inline-grid; place-items:center; width:30px; height:30px; border-radius:50%; background:var(--abyss); color:#fff; font:700 0.9rem var(--font-mono); flex:none; }
 .seat-grid{ display:grid; grid-template-columns:repeat(auto-fill, minmax(180px, 1fr)); gap:12px; margin-top:12px; }
-.seat-card{ display:grid; gap:8px; text-align:left; padding:14px 16px; border-radius:16px; background:#fff; border:1.5px solid rgba(6,34,43,0.12); color:var(--ink); font:inherit; cursor:pointer; min-height:92px;
+.seat-card{ display:grid; gap:8px; text-align:left; padding:14px 16px; border-radius:16px; background:#fff; border:1.5px solid rgba(6,34,43,0.12); color:var(--ink); font:inherit; cursor:pointer;
   transition:border-color .2s ease, box-shadow .2s ease, transform .2s ease; }
 .seat-card:hover:not(:disabled){ border-color:var(--reef); transform:translateY(-2px); box-shadow:0 10px 24px -16px rgba(6,34,43,0.35); }
 .seat-card:focus-visible{ outline:3px solid var(--lagoon); outline-offset:2px; }
@@ -1750,3 +1750,4 @@ html.lang-bn .b-row[data-tag="next"]::after{ content:"আজকের পরে�
 }
 @media (min-width:1024px){ .nav-links{ gap:11px; } .nav-inner{ gap:16px; } }
 @media (min-width:1024px) and (max-width:1240px){ .nav .brand-name{ font-size:0.9rem; } .lt-nav svg{ display:none; } }
+.seat-card:has(.seat-bar){ min-height:92px; }
