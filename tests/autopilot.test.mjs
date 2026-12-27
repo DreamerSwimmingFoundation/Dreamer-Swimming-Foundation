@@ -35,6 +35,9 @@ await set("messages/meet1", { kind: "parents_meeting", audience: "students", tit
 await set("messages/old", { kind: "message", audience: "students", title: "Very old", by: "admin@gmail.com", at: Timestamp.fromDate(new Date(NOW.getTime() - 200 * 86400000)) });
 await set("messages/old/rsvp/due", { answer: "yes" });
 await set("staff/admin@gmail.com", { name: "Raja", role: "admin", active: true });
+await set("trials/oldtrial", { name: "Old Trial", age: 10, phone: "9830012300", batch: "Morning 6:00 AM", day: add(-200), level: "new", status: "attended" });
+await set("trials/newtrial", { name: "New Trial", age: 10, phone: "9830012301", batch: "Morning 6:00 AM", day: add(2), level: "new", status: "requested" });
+await set("public/seats", { list: [], open: false });
 
 const run = (extra = {}) => execFileSync("node", ["autopilot/run.mjs"], { env: Object.assign({}, process.env, { AUTOPILOT_NOW: NOW.toISOString() }, extra), encoding: "utf8" });
 let log1 = "", log2 = "";
@@ -59,6 +62,11 @@ t("past holidays removed, future kept", JSON.stringify(site.holidayDates) === JS
 t("age proof deleted 30+ days after admission", !(await db.doc("proofs/due").get()).exists);
 t("applicant's age proof kept", (await db.doc("proofs/applicant").get()).exists);
 t("old notifications cleared (with replies)", !(await db.doc("messages/old").get()).exists && !(await db.doc("messages/old/rsvp/due").get()).exists);
+const seats = await g("public/seats"), m6 = (seats.list || []).find((b) => b.name === "Morning 6:00 AM");
+t("free places published for the trial page (counts only)", m6 && m6.cap === 20 && m6.taken === 4 && !("names" in m6), JSON.stringify(seats).slice(0, 300));
+t("…keeping the office's choice to pause trial bookings", seats.open === false);
+t("trial bookings older than 6 months deleted", !(await db.doc("trials/oldtrial").get()).exists);
+t("upcoming trial bookings kept", (await db.doc("trials/newtrial").get()).exists);
 const st = await g("autopilot/status");
 t("status written for the admin", st.ok === true && st.today === TODAY && st.actions.length >= 6, JSON.stringify(st).slice(0, 300));
 t("daily summary counts", st.summary && st.summary.applications === 1 && st.summary.paymentsToCheck === 1, JSON.stringify(st.summary));

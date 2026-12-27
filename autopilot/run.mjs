@@ -293,6 +293,23 @@ await job("Clear old messages", cfg.cleanMessages, async () => {
 });
 
 
+// 9b. trial classes (v4.0): refresh the free places on the Book a trial page (counts only, no names)
+await job("Free places for trial bookings", true, async () => {
+  const bs = await db.doc("settings/batches").get();
+  const saved = bs.exists && Array.isArray(bs.data().list) && bs.data().list.length ? bs.data().list : [...KNOWN_BATCHES].map((name) => ({ name, cap: 20 }));
+  const counts = {}; active.forEach((s) => { if (s.status === "active" && s.batch) counts[s.batch] = (counts[s.batch] || 0) + 1; });   // memberships expired above no longer count
+  const list = saved.filter((b) => b && b.name).slice(0, 40).map((b) => { const cap = +b.cap > 0 ? Math.round(+b.cap) : 20; return { name: String(b.name), cap, taken: Math.min(counts[b.name] || 0, cap) }; });
+  const ref = db.doc("public/seats"), cur = await ref.get();
+  await ref.set({ list, open: !(cur.exists && cur.data().open === false), updatedAt: FieldValue.serverTimestamp() });
+});
+// 9c. trial bookings are kept for 6 months after the trial day (privacy policy), then deleted
+await job("Delete old trial bookings", true, async () => {
+  const cutoff = istDay(new Date(now.getTime() - 183 * 86400000));
+  const old = await db.collection("trials").where("day", "<", cutoff).get();
+  for (const d of old.docs) await d.ref.delete();
+  if (old.size) say(`Deleted ${old.size} trial booking(s) older than 6 months.`);
+});
+
 // 10. data health: check every record, repair what is safe, list the rest for the office
 const health = [];
 const warn = (text) => health.push({ level: "warning", text }), err = (text) => health.push({ level: "error", text });

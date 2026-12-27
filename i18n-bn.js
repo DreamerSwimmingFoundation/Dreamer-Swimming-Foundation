@@ -87,6 +87,8 @@ DSF_I18N_BN({
     "Fees & payment": "ফি ও পেমেন্ট",
     "Google reviews": "গুগল রিভিউ",
     "Install app": "অ্যাপ ইনস্টল করুন",
+    "Notices, ID card and attendance in one tap.": "নোটিস, আইডি কার্ড আর অ্যাটেনডেন্স — এক ট্যাপে।",
+    "See the free places in each batch, pick a day, and our office confirms on WhatsApp.": "প্রতিটি ব্যাচে কটা সিট খালি দেখুন, দিন বাছুন — অফিস হোয়াটসঅ্যাপে নিশ্চিত করবে।",
     "Not now": "এখন নয়",
     "Close": "বন্ধ করুন",
 
@@ -196,6 +198,7 @@ DSF_I18N_BN({
     "Morning batches only": "শুধু সকালের ব্যাচ",
     "Monday": "সোমবার",
     "Closed": "বন্ধ",
+    "Full": "সিট নেই",
     "now": "এখন",
     "next": "পরের",
 
@@ -411,6 +414,7 @@ DSF_I18N_BN({
   },
 
   rich: {
+    "Install on iPhone: tap the Share button, then Add to Home Screen.": "<b>আইফোনে ইনস্টল:</b> শেয়ার বোতামে ট্যাপ করে Add to Home Screen বাছুন।",
     "Learn to swim. Lose the fear. Fall in love with water.": 'সাঁতার শিখুন।<br> জলের ভয় কাটান।<br> <span class="accent-text">জলকে ভালোবাসুন।</span>',
     "Google rating284 reviews": "গুগল রেটিং<br>২৮৪টি রিভিউ",
     "days a weekTue – Sun": "দিন সপ্তাহে<br>মঙ্গল – রবি",
@@ -463,7 +467,8 @@ DSF_I18N_BN({
     }],
     [/^Closed today \(holiday\)$/, function () { return "আজ ছুটি, পুল বন্ধ"; }],
     [/^Closed today \((.+)\)$/, function (m, why) { return "আজ বন্ধ (" + why + ")"; }],
-    [/^(\d+) free seats?$/, function (m, n) { return n + "টি সিট খালি"; }]
+    [/^(\d+) free seats?$/, function (m, n) { return n + "টি সিট খালি"; }],
+    [/^(\d+) places? left$/, function (m, n) { return n + "টি সিট খালি"; }]
   ]
 });
 })();

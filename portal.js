@@ -9,11 +9,12 @@ const FBC = CFG.firebase || {};
 const root = document.getElementById("app");
 const KIND = root ? root.dataset.portal : "";
 
-const APP_VERSION = "3.7.0";
-const RULES_VERSION = "v3-5";   // must match match /rulescheck/{v} in firestore.rules
+const APP_VERSION = "4.0.0";
+const RULES_VERSION = "v4-0";   // must match match /rulescheck/{v} in firestore.rules
 // addresses the site used before dreamerswimmingfoundation.org (printed QR posters still point there)
 const OLD_ORIGINS = ["https://raja2025-tech.github.io", "https://dreamerswimmingfoundation.github.io"];
 const CHANGELOG = [
+  ["4.0.0", "বাংলা / English switch on the website. Student portal: swimming progress (skills checklist your coach ticks, progress bar, next skill) and a swimming tip of the week, in English or বাংলা. Staff portal: new Skills tab for coaches and a Trials tab for trial-class bookings. New Book a trial page shows free places per batch. Faster pages. Re-publish firestore.rules after this update."],
   ["3.7.0", "Water feel on the website: slow moving waves and rising bubbles in the page headers, a soft water ripple when buttons and cards are tapped, a gentle aqua glow on “Apply now” and sections that fade in as you scroll. All motion switches off for visitors who choose “Reduce motion” on their phone or computer."],
   ["3.6.0", "New designs: staff ID card in the same style as the Membership Card, a more formal certificate (top colour line kept, gold seal, Director signature), the student data report on the official letterhead, and a blank A4 letterhead PDF in Settings → Website."],
   ["3.5.5", "Small fixes in downloads: a table heading in “My data” no longer sits alone at the bottom of a page; certificates always show their heading."],
@@ -360,6 +361,7 @@ async function boot() {
   F.onAuthStateChanged(auth, async (u) => {
     user = u;
     try {
+      if (KIND === "trial") return await trialPage();
       if (!u) return signInView();
       if (KIND === "student") await studentPortal();
       else if (KIND === "admin") await staffPortal();
@@ -913,7 +915,7 @@ function dashboard() {
     ${me.status === "active" ? `<div class="push-row">${pushButton()}</div>` : ""}
     ${me.status === "active" && S.session ? `<p class="session-chip"><span>${esc(S.session.name)}</span> ${monthSpan(S.session.start, S.session.end)} · membership valid till ${fmtDate(me.validTill)}</p>` : ""}
     ${me.dob && me.dob.slice(5) === istDay().slice(5) ? `<div class="bday" role="status"><span class="bday-cake" aria-hidden="true">🎂</span><div><b>Happy birthday, ${esc(String(me.name).split(/\s+/)[0].charAt(0) + String(me.name).split(/\s+/)[0].slice(1).toLowerCase())}!</b><p>Everyone at Dreamer Swimming Foundation wishes you a wonderful year in the water.</p></div><span class="confetti" aria-hidden="true">${"<i></i>".repeat(14)}</span></div>` : ""}
-    <nav class="jump" aria-label="Sections"><a href="#d-today">Today</a><a href="#d-att">Attendance</a><a href="#d-notices">Notices</a><a href="#d-certs">Certificates</a><a href="#payments">Payments</a><a href="#d-profile">My profile</a><a href="#d-privacy">My data</a></nav>
+    <nav class="jump" aria-label="Sections"><a href="#d-today">Today</a><a href="#d-att">Attendance</a><a href="#d-progress">Progress</a><a href="#d-notices">Notices</a><a href="#d-certs">Certificates</a><a href="#payments">Payments</a><a href="#d-profile">My profile</a><a href="#d-privacy">My data</a></nav>
     <section class="id-hero">
       <div class="id-person">${safePhoto(me.photo) ? `<img src="${safePhoto(me.photo)}" alt="" class="avatar-lg">` : ""}
         <div><p class="eyebrow">Student ID</p><h2>${esc(me.studentId || "—")}</h2><p><b>${esc(me.name)}</b> · ${esc(me.program)}</p><p class="form-note">${esc([me.package, me.batch || "Batch to be assigned"].filter(Boolean).join(" · "))} · Valid till ${fmtDate(me.validTill)}</p>${me.status === "active" ? `<p class="form-note">${me.batchReq ? `Asked to move to <b>${esc(me.batchReq)}</b> · waiting for the office · ` : ""}<button type="button" class="btn-link" id="batchReq">${me.batchReq ? "Change or cancel request" : "Change batch time"}</button></p>` : ""}</div></div>
@@ -928,6 +930,7 @@ function dashboard() {
       <div class="streak-row" id="streakRow"></div>
       <div class="att-wrap"><div id="calendar" class="calendar"></div><div><p class="att-stat"><b id="attCount">0</b> days this month</p><div id="attList"></div></div></div>
       <h4 class="mini-h">Badges</h4><div class="badges" id="badgeRow"></div></section>
+    <section class="form-card wide progress-card" id="d-progress" aria-live="polite"><p class="form-note">Loading…</p></section>
     <div class="portal-grid">
       <section class="form-card" id="d-certs"><h3>Certificates</h3><div id="certBox" class="mini-list"><p class="form-note">Loading…</p></div></section>
       <section class="form-card" id="payments"><h3>Payments</h3><div id="myDues"></div><div id="myPayments" class="mini-list"><p class="form-note">Loading…</p></div>
@@ -954,6 +957,7 @@ async function wireDashboard() {
   $("#idPrint").onclick = () => printImage($("#idCanvas").toDataURL("image/png"), me.studentId, ID_PRINT);
   wirePayForm("fee", "other", async (pay, ref) => { await F.setDoc(ref, pay); toast("Payment details submitted."); $(".pay-details").open = false; loadMyPayments(); });
   loadMyPayments().then(loadMyDues);
+  mountProgress(me);
 
   // attendance
   let att = [];
@@ -1002,7 +1006,9 @@ async function wireDashboard() {
       await busy(ev.currentTarget, "Preparing PDF…", async () => {
         const pay = await myList("payments").catch(() => []);
         const allCerts = await myList("certificates").catch(() => []);
-        await myDataPdf(me, att, pay, allCerts);
+        const skills = await F.getDoc(F.doc(db, "skills", user.uid)).then((d) => (d.exists() ? d.data().done || {} : {})).catch(() => ({}));
+        const trial = await F.getDoc(F.doc(db, "trials", user.uid)).then((d) => (d.exists() ? d.data() : null)).catch(() => null);
+        await myDataPdf(me, att, pay, allCerts, skills, trial);
       });
     } catch (e) { toast(e.message === "pdf-lib" ? "Couldn't load the PDF maker. Check your internet and try again." : errText(e), "error"); }
   };
@@ -1274,7 +1280,7 @@ async function imgToDataUrl(src, type = "image/png") {
   const i = await loadImage(src); const c = document.createElement("canvas"); c.width = i.naturalWidth; c.height = i.naturalHeight;
   const g = c.getContext("2d"); if (type === "image/jpeg") { g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); } g.drawImage(i, 0, 0); return c.toDataURL(type, 0.9);
 }
-async function myDataPdf(me, att, pay, certs) {
+async function myDataPdf(me, att, pay, certs, skills = {}, trial = null) {
   if (!window.jspdf) await loadScript(JSPDF_URL);
   const doc = new window.jspdf.jsPDF({ unit: "mm", format: "a4" });
   const k = 25.4 / 72, W = 210, M = 56 * k, R = W - M, INK = [16, 42, 120], K = [25, 25, 25], GREY = [95, 95, 95];
@@ -1346,6 +1352,13 @@ async function myDataPdf(me, att, pay, certs) {
     [fmtDate(p.createdAt), p.purpose + (p.billNo ? " (Bill " + p.billNo + ")" : ""), "Rs. " + Number(p.amount || 0).toLocaleString("en-IN"), p.method === "upi" ? "UPI " + (p.utr || "") : "Cash", st(p.status)]), [26, 52, 24, 42, R - M - 144]);
   section("Certificates");
   table(["Number", "Certificate", "Issued", "Status"], certs.map((c) => [c.id, `${c.heading || (CERT_KINDS[c.kind] || {}).heading || "Certificate"}: ${c.title}`, fmtDate(c.issuedOn), st(c.status)]), [44, 80, 26, R - M - 150]);
+  const sk = skillList(me.program).filter((x) => skills[x.id]);
+  section(`Swimming progress (${sk.length} skill${sk.length === 1 ? "" : "s"})`);
+  table(["Skill", "Achieved on"], sk.map((x) => [x.en, fmtDate(skills[x.id])]), [R - M - 34, 34]);
+  if (trial) {
+    section("Trial class booking");
+    table(["Swimmer", "Batch", "Day", "Mobile", "Status"], [[`${trial.name} (age ${trial.age})`, trial.batch, fmtDate(trial.day), trial.phone, (TRIAL_STATUS[trial.status] || [trial.status])[0]]], [44, 46, 24, 26, R - M - 140]);
+  }
   section("How we use this data");
   doc.setFont("helvetica", "normal"); doc.setFontSize(9); doc.setTextColor(...K);
   const note = doc.splitTextToSize(`We use these details only to run your training: admission, fees, attendance, certificates and emergencies. Trainers see only your name, student ID, program, batch and attendance. Location is checked only when you scan the check-in QR, and a check-in is saved only when you are within ${CHECKIN_RADIUS_M} m of the pool. Full policy: ` + new URL("privacy", location.href).href, R - M);
@@ -1777,10 +1790,10 @@ function verifyPage() {
 // =====================================================================
 const A = { staff: null, role: "", tab: "", students: null, payments: null, staffList: null, certs: null, roster: null };
 // in the order of the office's work: people → money → staff → communication → settings
-const TABS_ADMIN = [["overview", "Overview"], ["applications", "Applications"], ["students", "Students"], ["batches", "Batches"], ["attendance", "Attendance"],
+const TABS_ADMIN = [["overview", "Overview"], ["applications", "Applications"], ["trials", "Trials"], ["students", "Students"], ["batches", "Batches"], ["attendance", "Attendance"], ["skills", "Skills"],
   ["payments", "Payments"], ["certificates", "Certificates"], ["trainers", "Staff"], ["messages", "Messages"], ["notices", "Notices"], ["magazine", "Magazine"], ["settings", "Settings"]];
 // trainers see only their own dashboard (check-in, attendance calendar, their batches) and the notice board (read only)
-const TABS_TRAINER = [["home", "My dashboard"], ["notices", "Notices"]];
+const TABS_TRAINER = [["home", "My dashboard"], ["skills", "Skills"], ["notices", "Notices"]];
 const trainerTabs = () => TABS_TRAINER;
 
 
@@ -1835,7 +1848,7 @@ async function showTab(t) {
   const sel = $(`[data-tab="${t}"]`); if (sel && sel.scrollIntoView) try { sel.scrollIntoView({ block: "nearest", inline: "center" }); } catch (e) { /* old browsers */ }
   const p = $("#panel"); p.innerHTML = `<p class="form-note">Loading…</p>`;
   const warn = () => { if (A.rulesOld && A.role === "admin" && !$(".rules-warn", p)) p.insertAdjacentHTML("afterbegin", `<p class="callout bad rules-warn"><b>The Firestore security rules are out of date.</b> New features (adding staff with profile and CV, batches, dues, trainer check-in) are refused until the latest rules are published: Firebase console → Firestore Database → Rules → paste <a href="https://github.com/DreamerSwimmingFoundation/Dreamer-Swimming-Foundation/blob/main/firestore.rules" target="_blank" rel="noopener">firestore.rules</a> → Publish. Then reload this page.</p>`); };
-  try { await ({ overview: tOverview, applications: tApplications, payments: tPayments, students: tStudents, batches: tBatches, home: tHome, attendance: tAttendance, certificates: tCertificates, trainers: tTrainers, magazine: tMagazine, notices: tNotices, messages: tMessages, settings: tSettings })[t](p); }
+  try { await ({ overview: tOverview, applications: tApplications, payments: tPayments, students: tStudents, batches: tBatches, home: tHome, skills: tSkills, trials: tTrials, attendance: tAttendance, certificates: tCertificates, trainers: tTrainers, magazine: tMagazine, notices: tNotices, messages: tMessages, settings: tSettings })[t](p); }
   catch (e) { console.error(e); p.innerHTML = `<p class="callout bad">${esc(errText(e))}</p>`; }
   if (A.tab === t) warn();
 }
@@ -1846,7 +1859,7 @@ const all = async (col) => (await F.getDocs(F.collection(db, col))).docs.map((d)
 const FORMER = ["inactive", "rejected"], PAY_DAYS = 400;
 const docsOf = (r) => r.docs.map((d) => Object.assign({ id: d.id }, d.data()));
 async function students(force) {
-  if (force || !A.students) A.students = docsOf(await F.getDocs(F.query(F.collection(db, "students"), F.where("status", "not-in", FORMER))));
+  if (force || !A.students) { A.students = docsOf(await F.getDocs(F.query(F.collection(db, "students"), F.where("status", "not-in", FORMER)))); publishSeats(A.students); }
   return A.students;
 }
 async function formerStudents(force) {
@@ -1887,7 +1900,7 @@ async function deleteRefs(refs, onProgress) {
 }
 const whereRefs = async (col, field, val) => (await F.getDocs(F.query(F.collection(db, col), F.where(field, "==", val)))).docs.map((d) => d.ref);
 async function eraseStudent(st) {
-  const refs = [F.doc(db, "students", st.id), F.doc(db, "roster", st.id), F.doc(db, "proofs", st.id)];
+  const refs = [F.doc(db, "students", st.id), F.doc(db, "roster", st.id), F.doc(db, "proofs", st.id), F.doc(db, "skills", st.id), F.doc(db, "trials", st.id)];
   const [pays, atts, certs, dues] = await Promise.all([whereRefs("payments", "uid", st.id), whereRefs("attendance", "uid", st.id), F.getDocs(F.query(F.collection(db, "certificates"), F.where("uid", "==", st.id))), whereRefs("charges", "uid", st.id).catch(() => [])]);
   refs.push(...dues);
   certs.docs.forEach((d) => { refs.push(d.ref, F.doc(db, "cert_public", d.id)); });
@@ -1911,7 +1924,8 @@ function wireErase(p, list, after) {
   }));
 }
 const FRESH = [
-  ["students", "Students, applications, age proofs and dues", ["students", "roster", "proofs", "charges"]],
+  ["students", "Students, applications, age proofs, dues and swimming progress", ["students", "roster", "proofs", "charges", "skills"]],
+  ["trials", "Trial class bookings", ["trials"]],
   ["attendance", "Attendance (students and trainers)", ["attendance", "staff_attendance"]],
   ["certificates", "Certificates", ["certificates", "cert_public"]],
   ["notices", "Notices", ["notices"]],
@@ -4096,6 +4110,362 @@ async function tSettings(p) {
       const n = await busy(ev.currentTarget, "Deleting…", () => startFresh(keys, $("#freshCnt").checked, out));
       out.textContent = `Done. ${n} records removed. You're starting fresh.`; $("#freshTxt").value = ""; fresh(); toast("Fresh start complete.");
     } catch (e) { out.textContent = `Stopped: ${out.textContent.replace(/….*$/, "")} — ${errText(e)} Nothing else was changed after this step; you can run it again.`; toast(errText(e), "error"); }
+  };
+}
+
+// =====================================================================
+//  v4.0 — swimming progress, tip of the week, Skills tab, trial classes
+//  Student-facing parts follow the বাংলা / English switch (i18n.js).
+// =====================================================================
+const GUIDE = () => window.DSF_GUIDE || { skills: {}, tips: [], tipGroups: {} };
+const LANG = () => (window.DSF_I18N && window.DSF_I18N.lang() === "bn" ? "bn" : "en");
+const L = (en, bn) => (LANG() === "bn" && bn ? bn : en);
+const BN_DIGITS = "০১২৩৪৫৬৭৮৯";
+const num = (n) => (LANG() === "bn" ? String(n).replace(/\d/g, (d) => BN_DIGITS[d]) : String(n));
+const BN_PROG = { "Novice Training": "নোভিস ট্রেনিং", "Semi-Advance Training": "সেমি-অ্যাডভান্স ট্রেনিং", "Advance Training": "অ্যাডভান্স ট্রেনিং",
+  "Competitive Swimmer Training": "কম্পিটিটিভ সুইমার ট্রেনিং", "First Aid Training": "ফার্স্ট এইড ট্রেনিং", "Lifesaving & Lifeguard Training": "লাইফসেভিং ও লাইফগার্ড ট্রেনিং" };
+const progName = (p) => L(p, BN_PROG[p]);
+const skillList = (program) => (GUIDE().skills || {})[program] || [];
+function onLang(fn) { if (window.DSF_I18N) window.DSF_I18N.on(fn); }
+// whole weeks since Monday 5 Jan 2026 (India time), so the tip changes every Monday for everyone
+function weekNo(d = new Date()) {
+  const day = istDay(d), t = Date.UTC(+day.slice(0, 4), +day.slice(5, 7) - 1, +day.slice(8, 10));
+  return Math.floor((t - Date.UTC(2026, 0, 5)) / (7 * 86400000));
+}
+function tipsFor(program) {
+  const g = (GUIDE().tipGroups || {})[program] || ["all", "safety"];
+  return (GUIDE().tips || []).filter((t) => g.includes(t.g));
+}
+const progressCount = (program, done) => { const l = skillList(program); return { n: l.filter((x) => done && done[x.id]).length, total: l.length }; };
+function progressBar(n, total, label) {
+  const pct = total ? Math.round((n / total) * 100) : 0;
+  return `<div class="skill-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${n}" aria-label="${esc(label || "")}"><span style="width:${pct}%"></span></div>`;
+}
+
+// ---------- Student portal: progress + tip of the week
+async function mountProgress(me) {
+  const box = $("#d-progress"); if (!box) return;
+  let done = {}, failed = false;
+  try { const d = await F.getDoc(F.doc(db, "skills", user.uid)); if (d.exists()) done = d.data().done || {}; }
+  catch (e) { failed = true; }   // rules not published yet: tips still show
+  const draw = () => { const b = $("#d-progress"); if (b) b.innerHTML = progressHtml(me, done, failed); };
+  draw();
+  if (!mountProgress.hooked) { mountProgress.hooked = true; onLang(() => { if (mountProgress.redraw) mountProgress.redraw(); }); }
+  mountProgress.redraw = draw;
+}
+function progressHtml(me, done, failed) {
+  const skills = skillList(me.program), { n, total } = progressCount(me.program, done);
+  const next = skills.find((x) => !done[x.id]);
+  const tips = tipsFor(me.program), k = tips.length ? ((weekNo() % tips.length) + tips.length) % tips.length : -1;
+  const tip = k >= 0 ? (tips[k][LANG()] || tips[k].en) : null;
+  const lang = LANG();
+  const head = `<div class="sec-head"><h3>${L("My swimming progress", "আমার সাঁতারের অগ্রগতি")}</h3><span class="form-note">${esc(progName(me.program))}</span></div>`;
+  let skillsHtml;
+  if (me.status !== "active") skillsHtml = `<p class="form-note">${L("Your progress appears here once your admission is active.", "ভর্তি চালু হলে এখানে আপনার অগ্রগতি দেখা যাবে।")}</p>`;
+  else if (!total) skillsHtml = `<p class="form-note">${L("Your coach will add the skills for this program soon.", "এই প্রোগ্রামের স্কিলের তালিকা কোচ শিগগিরই যোগ করবেন।")}</p>`;
+  else {
+    skillsHtml = `
+      <div class="prog-top"><p class="prog-count"><b>${num(n)}</b> / ${num(total)} <span>${L("skills done", "স্কিল শেখা হয়েছে")}</span></p>
+        ${progressBar(n, total, L(`${n} of ${total} skills done`, `${num(total)}টির মধ্যে ${num(n)}টি স্কিল শেখা হয়েছে`))}</div>
+      ${n === total ? `<p class="callout ok">${L("Every skill on this level is done. Well swum! Ask your coach about the next level.", "এই ধাপের সব স্কিল শেখা হয়ে গেছে। দারুণ! পরের ধাপ নিয়ে কোচের সঙ্গে কথা বলুন।")}</p>`
+        : `<p class="next-skill"><span class="hint">${L("Next to work on", "এবার যেটা শিখবেন")}</span><b>${esc(next[lang] || next.en)}</b></p>`}
+      <details class="fold skill-fold"${n ? "" : " open"}><summary class="fold-sum">${L("All skills on this level", "এই ধাপের সব স্কিল")} (${num(total)})</summary>
+        <ul class="skill-list">${skills.map((x) => `<li class="${done[x.id] ? "is-done" : ""}"><span class="sk-mark" aria-hidden="true">${done[x.id] ? "✓" : ""}</span><span>${esc(x[lang] || x.en)}${done[x.id] ? `<small>${L("Done", "শেখা হয়েছে")} ${esc(num(String(done[x.id]).split("-").reverse().join("/")))}</small>` : `<span class="sr-only"> — ${L("not yet", "এখনও বাকি")}</span>`}</span></li>`).join("")}</ul>
+      </details>
+      <p class="form-note">${failed ? L("Progress couldn't be loaded right now.", "এই মুহূর্তে অগ্রগতি দেখানো যাচ্ছে না।") + " " : ""}${L("Your coach ticks a skill when you can do it on your own in the pool.", "পুলে নিজে নিজে পারলে কোচ স্কিলে টিক দেন।")}</p>`;
+  }
+  const tipHtml = tip ? `
+    <article class="tip-card">
+      <p class="eyebrow">${L("Tip of the week", "এই সপ্তাহের টিপস")}</p>
+      <h4>${esc(tip.t)}</h4><p>${esc(tip.b)}</p>
+      ${tip.d ? `<p class="tip-drill"><b>${L("Try this:", "করে দেখুন:")}</b> ${esc(tip.d)}</p>` : ""}
+    </article>
+    <details class="fold"><summary class="fold-sum">${L("More tips for your level", "আপনার ধাপের আরও টিপস")} (${num(tips.length)})</summary>
+      <div class="tip-list">${tips.map((x) => { const v = x[lang] || x.en; return `<div class="tip-item"><b>${esc(v.t)}</b><p>${esc(v.b)}</p>${v.d ? `<p class="tip-drill"><b>${L("Try this:", "করে দেখুন:")}</b> ${esc(v.d)}</p>` : ""}</div>`; }).join("")}</div>
+    </details>
+    <p class="form-note small">${L("General tips only — at the pool, always follow your coach.", "এগুলো সাধারণ পরামর্শ — পুলে সবসময় কোচের কথা মেনে চলুন।")}</p>` : "";
+  return head + `<div class="progress-grid"><div>${skillsHtml}</div><div>${tipHtml}</div></div>`;
+}
+
+// ---------- Staff portal: Skills tab (trainers: their batches; admins: everyone)
+async function tSkills(p) {
+  const me = (user.email || "").toLowerCase();
+  await loadBatches(A.fees);
+  const roster = (await rosterList()).filter((x) => x.status === undefined || x.status === "active");
+  const mine = A.role === "admin" ? BATCH_CFG.map((b) => b.name) : BATCH_CFG.filter((b) => b.trainers.includes(me)).map((b) => b.name);
+  let prog = {}, rulesOk = true;
+  try { (await all("skills")).forEach((d) => (prog[d.id] = d.done || {})); } catch (e) { rulesOk = false; }
+  if (!mine.length && A.role !== "admin") { p.innerHTML = `<section class="form-card wide"><h3>Skills</h3><p class="form-note">The office hasn't assigned you to a batch yet. Once it does, your students appear here.</p></section>`; return; }
+  const batches = A.role === "admin" ? ["", ...mine] : mine;
+  if (A.skillBatch == null || !batches.includes(A.skillBatch)) A.skillBatch = batches[A.role === "admin" && mine.length ? 1 : 0] || "";
+  const draw = () => {
+    const list = roster.filter((x) => (A.skillBatch ? x.batch === A.skillBatch : (A.role === "admin" || mine.includes(x.batch))))
+      .sort((a, z) => String(a.name).localeCompare(z.name));
+    const q = (A.skillQ || "").toLowerCase();
+    const shown = q ? list.filter((x) => `${x.name} ${x.studentId}`.toLowerCase().includes(q)) : list;
+    p.innerHTML = `<section class="form-card wide"><div class="sec-head"><h3>Swimming skills</h3><span class="form-note">${plural(list.length, "student")}</span></div>
+      <p class="form-note">Tick a skill when the swimmer can do it on their own. Students and parents see their progress and a weekly tip in the Student portal (English or বাংলা).</p>
+      ${rulesOk ? "" : `<p class="callout warn">Progress can't be saved until the new <b>firestore.rules</b> are published in Firebase (Firestore → Rules → paste → Publish).</p>`}
+      <div class="filters"><label>Batch <select id="skBatch">${batches.map((b) => `<option value="${esc(b)}"${b === A.skillBatch ? " selected" : ""}>${b ? esc(b) : "All batches"}</option>`).join("")}</select></label>
+        <label>Search <input id="skQ" type="search" placeholder="Name or Student ID" value="${esc(A.skillQ || "")}"></label></div>
+      ${shown.length ? `<ol class="skill-roster">${shown.map((x) => {
+        const { n, total } = progressCount(x.program, prog[x.id]);
+        return `<li><div class="sr-who"><b>${esc(x.name)}</b><small>${esc([x.studentId, x.program, A.skillBatch ? "" : x.batch].filter(Boolean).join(" · "))}</small></div>
+          <div class="sr-bar">${total ? `${progressBar(n, total, `${n} of ${total}`)}<small>${n}/${total}</small>` : `<small>No skill list for this program</small>`}</div>
+          <button type="button" class="btn btn-outline btn-sm" data-sk="${esc(x.id)}"${total && rulesOk ? "" : " disabled"}>Update skills</button></li>`;
+      }).join("")}</ol>` : `<p class="form-note">${list.length ? "No student matches." : "No active students in this batch."}</p>`}
+    </section>`;
+    $("#skBatch").onchange = (e) => { A.skillBatch = e.target.value; draw(); };
+    $("#skQ").oninput = (e) => { A.skillQ = e.target.value; const pos = e.target.selectionStart; draw(); const i = $("#skQ"); i.focus(); try { i.setSelectionRange(pos, pos); } catch (er) { /* ok */ } };
+    $$("[data-sk]", p).forEach((b) => (b.onclick = () => skillDialog(roster.find((x) => x.id === b.dataset.sk), prog, draw)));
+  };
+  draw();
+}
+function skillDialog(st, prog, after) {
+  if (!st) return;
+  const skills = skillList(st.program), done = Object.assign({}, prog[st.id] || {});
+  const dlg = modal(`<h3>${esc(st.name)}</h3><p class="form-note">${esc([st.studentId, st.program, st.batch].filter(Boolean).join(" · "))}</p>
+    <form id="skForm" class="skill-form">${skills.map((x) => `<label class="chip-check sk-row"><input type="checkbox" value="${esc(x.id)}"${done[x.id] ? " checked" : ""}> <span>${esc(x.en)}${done[x.id] ? ` <small class="hint">since ${esc(String(done[x.id]).split("-").reverse().join("/"))}</small>` : ""}</span></label>`).join("")}
+      <div class="cta-row"><button type="submit" class="btn btn-coral">Save</button><button type="button" class="btn btn-outline" id="skCancel">Cancel</button></div><p class="form-error" role="alert" hidden></p></form>`);
+  $("#skCancel", dlg).onclick = () => dlg.close();
+  $("#skForm", dlg).onsubmit = async (e) => {
+    e.preventDefault();
+    const today = istDay(), next = {};
+    $$("input[type=checkbox]", dlg).forEach((c) => { if (c.checked) next[c.value] = done[c.value] || today; });
+    // keep ticks for skills that are no longer on this level's list (e.g. after a program change)
+    Object.keys(done).forEach((k) => { if (!skills.some((x) => x.id === k)) next[k] = done[k]; });
+    try {
+      await busy(e.submitter || $("button[type=submit]", dlg), "Saving…", () => F.setDoc(F.doc(db, "skills", st.id), { done: next, by: (user.email || "").toLowerCase(), at: F.serverTimestamp() }));
+      prog[st.id] = next;
+      const { n, total } = progressCount(st.program, next);
+      logAct("Updated swimming skills", st.name, `${n}/${total} skills`);
+      toast("Skills saved."); dlg.close(); after();
+    } catch (err) { formError($("#skForm", dlg), errText(err)); }
+  };
+}
+
+// ---------- free places per batch, published for the trial-class page (counts only, no names)
+let seatsSig = null;
+async function publishSeats(stl, open) {
+  if (A.role !== "admin" || !BATCH_CFG || !stl) return;
+  if (open == null) {
+    if (A.trialsOpen == null) { try { const d = await F.getDoc(F.doc(db, "public", "seats")); A.trialsOpen = !(d.exists() && d.data().open === false); } catch (e) { A.trialsOpen = true; } }
+    open = A.trialsOpen;
+  }
+  const counts = batchCounts(stl);
+  const list = BATCH_CFG.map((b) => ({ name: b.name, cap: b.cap, taken: Math.min(counts[b.name] || 0, b.cap) }));
+  const sig = JSON.stringify([list, open]);
+  if (sig === seatsSig) return;
+  try { await F.setDoc(F.doc(db, "public", "seats"), { list, open: !!open, updatedAt: F.serverTimestamp() }); seatsSig = sig; A.trialsOpen = !!open; }
+  catch (e) { /* rules not yet published */ }
+}
+
+// ---------- Staff portal: Trials tab (admins)
+const TRIAL_STATUS = { requested: ["New request", "warn"], confirmed: ["Confirmed", "info"], attended: ["Came for trial", "ok"], no_show: ["Didn't come", "muted"], cancelled: ["Cancelled", "bad"], joined: ["Joined", "ok"] };
+const TRIAL_LEVEL = { new: "Can't swim yet", little: "Swims a little", confident: "Swims confidently" };
+async function tTrials(p) {
+  let list = [], rulesOk = true;
+  try { list = await all("trials"); } catch (e) { rulesOk = false; }
+  const stl = await students();
+  await publishSeats(stl);
+  const counts = batchCounts(stl);
+  const today = istDay();
+  const filt = A.trialFilter || "open";
+  const keep = (t) => filt === "all" ? true : filt === "open" ? ["requested", "confirmed"].includes(t.status) && t.day >= today : filt === "past" ? t.day < today || !["requested", "confirmed"].includes(t.status) : true;
+  const rows = list.filter(keep).sort((a, z) => (filt === "open" ? String(a.day).localeCompare(z.day) : String(z.day).localeCompare(a.day)));
+  const newCount = list.filter((t) => t.status === "requested").length;
+  const fmtDay = (d) => { try { return new Intl.DateTimeFormat("en-IN", { weekday: "short", day: "2-digit", month: "short", timeZone: "UTC" }).format(new Date(d + "T00:00:00Z")); } catch (e) { return d; } };
+  p.innerHTML = `<section class="form-card wide"><div class="sec-head"><h3>Trial classes</h3><span class="form-note">${plural(newCount, "new request")}</span></div>
+    ${rulesOk ? "" : `<p class="callout warn">Trial bookings need the new <b>firestore.rules</b>. Publish them in Firebase (Firestore → Rules → paste → Publish).</p>`}
+    <label class="chip-check"><input type="checkbox" id="trOpen"${A.trialsOpen !== false ? " checked" : ""}> Accept trial bookings on the website (<a href="trial" target="_blank" rel="noopener">Book a trial page</a>)</label>
+    <p class="form-note">The page shows how many places each batch has left (from the Batches tab) and never shows names. Visitors sign in with Google, so each person can hold one booking.</p>
+    <details class="fold"><summary class="fold-sum">Free places shown on the website</summary><div class="mini-list">${(BATCH_CFG || []).map((b) => { const n = counts[b.name] || 0; return `<div class="mini-row"><span><b>${esc(b.name)}</b><small>${n}/${b.cap} students</small></span><span class="badge ${n >= b.cap ? "bad" : "ok"}">${n >= b.cap ? "Full" : `${b.cap - n} free`}</span></div>`; }).join("")}</div></details>
+    <div class="filters" role="group" aria-label="Show">${[["open", "Upcoming"], ["past", "Past and closed"], ["all", "All"]].map(([k, l]) => `<button type="button" class="chip${filt === k ? " active" : ""}" data-tf="${k}" aria-pressed="${filt === k}">${l}</button>`).join("")}</div>
+    ${rows.length ? `<ol class="trial-list">${rows.map((t) => {
+      const st = TRIAL_STATUS[t.status] || [t.status, "muted"];
+      const wa = `https://wa.me/91${encodeURIComponent(t.phone)}?text=${encodeURIComponent(`Hello ${t.name}, your trial class at Dreamer Swimming Foundation is confirmed for ${fmtDay(t.day)}, ${t.batch}. Please come 10 minutes early with swimwear, a towel, and a cap and goggles if you have them. — Dreamer Swimming Foundation, +91 87772 92030`)}`;
+      return `<li class="trial-row" data-tr="${esc(t.id)}"><div class="tr-main"><b>${esc(t.name)}</b> <small>age ${esc(t.age)} · ${esc(TRIAL_LEVEL[t.level] || t.level)}</small>
+          <p class="form-note"><b>${esc(fmtDay(t.day))}</b> · ${esc(t.batch)} · <a href="tel:+91${esc(t.phone)}">${esc(t.phone)}</a>${t.lang === "bn" ? " · prefers বাংলা" : ""}</p>
+          ${t.note ? `<p class="form-note">“${esc(t.note)}”</p>` : ""}<p class="form-note small">Booked ${fmtDate(t.createdAt)}${t.by ? ` · last change by ${esc(t.by)}` : ""}</p></div>
+        <div class="tr-side"><span class="badge ${st[1]}">${esc(st[0])}</span>
+          <select data-ts aria-label="Change status">${Object.entries(TRIAL_STATUS).map(([k, v]) => `<option value="${k}"${k === t.status ? " selected" : ""}>${v[0]}</option>`).join("")}</select>
+          <a class="btn btn-outline btn-sm" href="${esc(wa)}" target="_blank" rel="noopener">WhatsApp confirmation</a>
+          <button type="button" class="btn-link danger-t" data-tdel>Delete</button></div></li>`;
+    }).join("")}</ol>` : `<p class="form-note">${filt === "open" ? "No upcoming trial classes." : "Nothing here yet."}</p>`}
+  </section>`;
+  $("#trOpen").onchange = async (e) => { const on = e.target.checked; try { await publishSeats(stl, on); toast(on ? "Trial bookings are open." : "Trial bookings are paused."); logAct(on ? "Opened trial bookings" : "Paused trial bookings"); } catch (er) { toast(errText(er), "error"); } };
+  $$("[data-tf]", p).forEach((b) => (b.onclick = () => { A.trialFilter = b.dataset.tf; tTrials(p); }));
+  $$(".trial-row", p).forEach((row) => {
+    const t = list.find((x) => x.id === row.dataset.tr);
+    $("[data-ts]", row).onchange = async (e) => {
+      try { await F.updateDoc(F.doc(db, "trials", t.id), { status: e.target.value, by: (user.email || "").toLowerCase(), updatedAt: F.serverTimestamp() }); logAct("Trial class " + (TRIAL_STATUS[e.target.value] || [e.target.value])[0].toLowerCase(), t.name, `${t.day} ${t.batch}`); toast("Saved."); tTrials(p); }
+      catch (er) { toast(errText(er), "error"); e.target.value = t.status; }
+    };
+    $("[data-tdel]", row).onclick = async (e) => {
+      const b = e.currentTarget;
+      if (b.dataset.confirm !== "1") { b.dataset.confirm = "1"; b.textContent = "Tap again to delete"; return; }
+      try { await F.deleteDoc(F.doc(db, "trials", t.id)); logAct("Deleted trial booking", t.name, t.day); toast("Deleted."); tTrials(p); } catch (er) { toast(errText(er), "error"); }
+    };
+  });
+}
+
+// ---------- public page: Book a trial class (trial.html) — English / বাংলা
+const TR = { pick: null, day: null, saving: false, view: null };
+function trialDays(batch, site) {
+  const out = [], hol = new Set([].concat((site && site.holidayDates) || [], ((site && site.holidays) || []).map((h) => String(h).slice(0, 10))));
+  const names = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+  const toks = (String(batch).toLowerCase().match(/\b(sun|mon|tue|wed|thu|fri|sat)/g) || []);
+  const evening = /evening|night|\bpm\b/i.test(batch);
+  for (let i = 0; i < 15 && out.length < 10; i++) {
+    const d = new Date(Date.now() + i * 86400000), iso = istDay(d);
+    const wd = new Date(iso + "T00:00:00Z").getUTCDay();
+    if (wd === 1) continue;                                  // closed on Monday
+    if (wd === 0 && evening) continue;                       // Sunday: morning batches only
+    if (toks.length && !toks.includes(names[wd])) continue;  // batch runs on named days only
+    if (hol.has(iso)) continue;
+    if (site && site.sessionEnd && iso > site.sessionEnd && site.sessionOpen !== true) continue;
+    out.push(iso);
+  }
+  return out;
+}
+function fmtDayL(iso) {
+  try { return new Intl.DateTimeFormat(LANG() === "bn" ? "bn-IN" : "en-IN", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(iso + "T00:00:00Z")); }
+  catch (e) { return iso.split("-").reverse().join("/"); }
+}
+function batchL(name) {
+  if (LANG() !== "bn") return name;
+  return String(name).replace(/^Morning\b/, "সকাল").replace(/^Evening\b/, "বিকেল").replace(/^Night\b/, "রাত");
+}
+async function trialPage() {
+  if (TR.saving) return;
+  const [seatsDoc, site] = await Promise.all([F.getDoc(F.doc(db, "public", "seats")).catch(() => null), getSite()]);
+  const seats = seatsDoc && seatsDoc.exists() ? seatsDoc.data() : null;
+  let mine = null, stu = null;
+  if (user) {
+    [mine, stu] = await Promise.all([
+      F.getDoc(F.doc(db, "trials", user.uid)).then((d) => (d.exists() ? d.data() : null)).catch(() => null),
+      F.getDoc(F.doc(db, "students", user.uid)).then((d) => (d.exists() ? d.data() : null)).catch(() => null)]);
+  }
+  TR.ctx = { seats, site, mine, stu };
+  if (!trialPage.hooked) { trialPage.hooked = true; onLang(() => { trialKeepForm(); drawTrial(); }); }
+  drawTrial();
+}
+// remember what was typed, so changing language or batch never wipes the form
+function trialKeepForm() { if (!$("#t_name")) return; TR.form = { name: $("#t_name").value, age: $("#t_age").value, phone: $("#t_phone").value, note: $("#t_note").value, level: ($("input[name=t_level]:checked") || {}).value }; }
+function drawTrial(view) {
+  if (view) TR.view = view;
+  const { seats, site, mine, stu } = TR.ctx || {};
+  const list = seats && Array.isArray(seats.list) && seats.list.length ? seats.list : BUILTIN_BATCHES.map((name) => ({ name, cap: null, taken: null }));
+  const closed = seats && seats.open === false;
+  const call = `<a href="tel:+918777292030">+91 87772 92030</a>`;
+  let html = "";
+  if (closed) {
+    html = `<div class="form-card wide"><h3>${L("Trial bookings are paused right now", "এই মুহূর্তে ট্রায়াল বুকিং বন্ধ আছে")}</h3><p class="form-note">${L("Please call or WhatsApp us on", "ফোন বা হোয়াটসঅ্যাপ করুন:")} ${call}.</p></div>`;
+  } else if (stu && stu.status === "active") {
+    html = `<div class="form-card wide"><h3>${L("You're already a Dreamer swimmer", "আপনি তো ইতিমধ্যেই ড্রিমারের সাঁতারু")}</h3><p class="form-note">${L("Your classes, attendance and progress are in the Student portal.", "আপনার ক্লাস, অ্যাটেনডেন্স আর অগ্রগতি স্টুডেন্ট পোর্টালে আছে।")}</p><div class="cta-row"><a class="btn btn-solid" href="student">${L("Open Student portal", "স্টুডেন্ট পোর্টাল খুলুন")}</a></div></div>`;
+  } else if (mine && TR.view !== "edit") {
+    const stMap = { requested: [L("Request sent — the office will confirm on WhatsApp", "অনুরোধ পাঠানো হয়েছে — অফিস হোয়াটসঅ্যাপে নিশ্চিত করবে"), "info"],
+      confirmed: [L("Confirmed — see you at the pool", "নিশ্চিত — পুলে দেখা হবে"), "ok"], attended: [L("Thanks for coming to the trial class", "ট্রায়াল ক্লাসে আসার জন্য ধন্যবাদ"), "ok"],
+      no_show: [L("We missed you at the trial class", "ট্রায়াল ক্লাসে আপনাকে পাইনি"), "muted"], cancelled: [L("This trial was cancelled", "এই ট্রায়াল বাতিল হয়েছে"), "bad"], joined: [L("Welcome to Dreamer!", "ড্রিমারে স্বাগত!"), "ok"] };
+    const s = stMap[mine.status] || [mine.status, "muted"];
+    const wa = `${L("Trial class request", "ট্রায়াল ক্লাসের অনুরোধ")}: ${mine.name}, ${L("age", "বয়স")} ${mine.age}, ${mine.batch}, ${mine.day.split("-").reverse().join("/")}`;
+    html = `<div class="form-card wide trial-done"><p class="eyebrow">${L("Your trial class", "আপনার ট্রায়াল ক্লাস")}</p>
+      <h3>${esc(fmtDayL(mine.day))} · ${esc(batchL(mine.batch))}</h3>
+      <p><span class="badge ${s[1]}">${esc(s[0])}</span></p>
+      <p class="form-note">${esc(mine.name)} · ${L("age", "বয়স")} ${num(mine.age)} · ${esc(mine.phone)}</p>
+      <p class="form-note">${L("Come 10 minutes early with swimwear, a towel, and a cap and goggles if you have them.", "সুইমিং কস্টিউম, তোয়ালে আর থাকলে ক্যাপ ও গগলস নিয়ে ১০ মিনিট আগে আসুন।")}</p>
+      <div class="cta-row">${mine.status === "requested" ? `<button type="button" class="btn btn-outline" id="trEdit">${L("Change date or time", "দিন বা সময় বদলান")}</button>` : ""}
+        ${["requested", "confirmed"].includes(mine.status) ? `<button type="button" class="btn-link danger-t" id="trCancel">${L("Cancel booking", "বুকিং বাতিল করুন")}</button>` : `<button type="button" class="btn btn-outline" id="trNew">${L("Book another trial", "আরেকটা ট্রায়াল বুক করুন")}</button>`}
+        <a class="btn btn-outline" href="https://wa.me/${esc(CFG.whatsapp || "918777292030")}?text=${encodeURIComponent(wa)}">${L("Message us on WhatsApp", "হোয়াটসঅ্যাপে মেসেজ করুন")}</a></div>
+      ${["attended", "joined"].includes(mine.status) ? `<div class="cta-row"><a class="btn btn-coral" href="admission">${L("Apply for admission", "ভর্তির আবেদন করুন")}</a></div>` : ""}</div>`;
+  } else {
+    const pick = TR.pick && list.some((b) => b.name === TR.pick) ? TR.pick : (mine && TR.view === "edit" ? mine.batch : null);
+    const days = pick ? trialDays(pick, site) : [];
+    const day = TR.day && days.includes(TR.day) ? TR.day : (mine && TR.view === "edit" && days.includes(mine.day) ? mine.day : null);
+    const v = (k, d = "") => esc((TR.form && TR.form[k] != null ? TR.form[k] : (mine && TR.view === "edit" ? mine[k] : d)) || "");
+    html = `<form class="form-card wide trial-form" id="trForm" novalidate>
+      <div class="trial-step"><h3><span class="step-no">1</span>${L("Choose a batch", "ব্যাচ বেছে নিন")}</h3>
+        ${seats ? `<p class="form-note">${L("Free places are updated by the office.", "খালি সিটের সংখ্যা অফিস আপডেট করে।")}</p>` : `<p class="form-note">${L("Pick the time that suits you; the office confirms the place.", "আপনার সুবিধামতো সময় বাছুন; অফিস জায়গা নিশ্চিত করবে।")}</p>`}
+        <div class="seat-grid" role="radiogroup" aria-label="${L("Batch", "ব্যাচ")}">${list.map((b) => {
+          const free = b.cap != null ? Math.max(0, b.cap - (b.taken || 0)) : null, full = free === 0;
+          const pct = b.cap ? Math.round(((b.taken || 0) / b.cap) * 100) : 0;
+          return `<button type="button" role="radio" class="seat-card${pick === b.name ? " active" : ""}${full ? " full" : ""}" data-batch="${esc(b.name)}" aria-checked="${pick === b.name}"${full ? " disabled" : ""}>
+            <b>${esc(batchL(b.name))}</b>
+            ${free == null ? "" : `<span class="seat-bar"><span style="width:${pct}%"></span></span><small>${full ? L("Full", "সিট নেই") : free <= 3 ? L(`Only ${free} left`, `মাত্র ${num(free)}টি বাকি`) : L(`${free} free places`, `${num(free)}টি সিট খালি`)}</small>`}</button>`;
+        }).join("")}</div></div>
+      <div class="trial-step"${pick ? "" : " hidden"}><h3><span class="step-no">2</span>${L("Choose a day", "দিন বেছে নিন")}</h3>
+        ${days.length ? `<div class="day-grid" role="radiogroup" aria-label="${L("Day", "দিন")}">${days.map((d) => `<button type="button" role="radio" class="chip${day === d ? " active" : ""}" data-day="${d}" aria-checked="${day === d}">${esc(fmtDayL(d))}</button>`).join("")}</div>`
+          : `<p class="form-note">${L("No open days for this batch in the next two weeks. Please choose another batch or call us.", "আগামী দু'সপ্তাহে এই ব্যাচের কোনও দিন খালি নেই। অন্য ব্যাচ বাছুন বা ফোন করুন।")}</p>`}
+        <p class="form-note">${L("Closed on Mondays and holidays. Sunday has morning batches only.", "সোমবার আর ছুটির দিন বন্ধ। রবিবার শুধু সকালের ব্যাচ।")}</p></div>
+      <div class="trial-step"${day ? "" : " hidden"}><h3><span class="step-no">3</span>${L("Swimmer's details", "সাঁতারুর তথ্য")}</h3>
+        <div class="form-grid">
+          <div class="field"><label for="t_name">${L("Swimmer's name", "সাঁতারুর নাম")} *</label><input id="t_name" maxlength="80" autocomplete="name" value="${v("name", user && !mine ? user.displayName || "" : "")}"></div>
+          <div class="field"><label for="t_age">${L("Age", "বয়স")} *</label><input id="t_age" type="text" inputmode="numeric" maxlength="2" value="${v("age")}"><p class="form-note">${L("5 years or older.", "৫ বছর বা তার বেশি।")}</p></div>
+          <div class="field"><label for="t_phone">${L("Mobile number (WhatsApp)", "মোবাইল নম্বর (হোয়াটসঅ্যাপ)")} *</label><input id="t_phone" type="tel" inputmode="numeric" maxlength="14" autocomplete="tel" placeholder="${L("10-digit mobile number", "১০ সংখ্যার মোবাইল নম্বর")}" value="${v("phone")}"></div>
+          <fieldset class="field full"><legend>${L("How comfortable is the swimmer in water?", "সাঁতারু জলে কতটা স্বচ্ছন্দ?")} *</legend><div class="radio-row">
+            ${[["new", L("Can't swim yet", "এখনও সাঁতার জানে না")], ["little", L("Swims a little", "অল্প সাঁতার পারে")], ["confident", L("Swims confidently", "ভালো সাঁতার পারে")]].map(([k, l]) => `<label class="chip-check"><input type="radio" name="t_level" value="${k}"${v("level") === k ? " checked" : ""}> ${l}</label>`).join("")}</div></fieldset>
+          <div class="field full"><label for="t_note">${L("Anything the coach should know? (optional)", "কোচের কিছু জানা দরকার? (ঐচ্ছিক)")}</label><textarea id="t_note" rows="2" maxlength="300" placeholder="${L("For example a health condition, or a fear of water", "যেমন কোনও শারীরিক সমস্যা, বা জলে ভয়")}">${v("note")}</textarea></div>
+        </div>
+        <div id="openOut">${!user && inAppBrowser() ? openOutsideHtml() : ""}</div>
+        <div class="cta-row"><button type="submit" class="btn btn-coral">${mine && TR.view === "edit" ? L("Save changes", "পরিবর্তন সেভ করুন") : user ? L("Book trial class", "ট্রায়াল ক্লাস বুক করুন") : L("Continue with Google to book", "বুক করতে গুগল দিয়ে এগোন")}</button>
+          ${mine && TR.view === "edit" ? `<button type="button" class="btn btn-outline" id="trBack">${L("Back", "ফিরে যান")}</button>` : ""}</div>
+        <p class="form-note small">${user ? L(`Signed in as ${esc(user.email || "")}.`, `${esc(user.email || "")} দিয়ে সাইন ইন করা আছে।`) : L("Google sign-in keeps one booking per person and lets you change or cancel it later. We only use your name and email for this.", "গুগল সাইন-ইন করলে একজনের একটাই বুকিং থাকে, আর পরে বদলানো বা বাতিল করা যায়। এর জন্য শুধু আপনার নাম আর ইমেল ব্যবহার করি।")} <a href="privacy">${L("Privacy policy", "গোপনীয়তা নীতি")}</a></p>
+      </div>
+    </form>`;
+  }
+  root.innerHTML = html;
+  wireOpenOutside(root);
+  const keepForm = trialKeepForm;
+  $$("[data-batch]").forEach((b) => (b.onclick = () => { keepForm(); TR.pick = b.dataset.batch; TR.day = null; drawTrial(); const s = $$(".trial-step")[1]; if (s) s.scrollIntoView({ block: "nearest", behavior: "smooth" }); }));
+  $$("[data-day]").forEach((b) => (b.onclick = () => { keepForm(); if (!TR.pick && TR.ctx.mine) TR.pick = TR.ctx.mine.batch; TR.day = b.dataset.day; drawTrial(); const s = $$(".trial-step")[2]; if (s) { s.scrollIntoView({ block: "nearest", behavior: "smooth" }); const i = $("#t_name"); if (i && !i.value) i.focus({ preventScroll: true }); } }));
+  if ($("#trEdit")) $("#trEdit").onclick = () => { TR.pick = TR.ctx.mine.batch; TR.day = TR.ctx.mine.day; TR.form = null; drawTrial("edit"); };
+  if ($("#trBack")) $("#trBack").onclick = () => { TR.form = null; drawTrial("view"); };
+  if ($("#trNew")) $("#trNew").onclick = async (e) => {
+    try { await busy(e.currentTarget, "…", () => F.deleteDoc(F.doc(db, "trials", user.uid))); TR.ctx.mine = null; TR.pick = TR.day = null; TR.form = null; drawTrial("form"); } catch (er) { toast(errText(er), "error"); }
+  };
+  if ($("#trCancel")) $("#trCancel").onclick = async (e) => {
+    const b = e.currentTarget;
+    if (b.dataset.confirm !== "1") { b.dataset.confirm = "1"; b.textContent = L("Tap again to cancel", "বাতিল করতে আবার ট্যাপ করুন"); return; }
+    try { await busy(b, "…", () => F.deleteDoc(F.doc(db, "trials", user.uid))); TR.ctx.mine = null; TR.pick = TR.day = null; TR.form = null; toast(L("Booking cancelled.", "বুকিং বাতিল হয়েছে।")); drawTrial("form"); }
+    catch (er) { toast(errText(er), "error"); }
+  };
+  const form = $("#trForm");
+  if (form) form.onsubmit = async (e) => {
+    e.preventDefault(); keepForm();
+    const btn = $("button[type=submit]", form);
+    const f = TR.form, phone = String(f.phone || "").replace(/\D/g, "").replace(/^(91|0)(?=[6-9]\d{9}$)/, ""), age = parseInt(f.age, 10);
+    const pick = TR.pick || (TR.ctx.mine && TR.ctx.mine.batch), day = TR.day || (TR.ctx.mine && TR.ctx.mine.day);
+    if (!pick || !day) return formError(form, L("Choose a batch and a day.", "ব্যাচ আর দিন বেছে নিন।"));
+    if (String(f.name || "").trim().length < 2) return formError(form, L("Write the swimmer's name.", "সাঁতারুর নাম লিখুন।"));
+    if (!(age >= 5 && age <= 90)) return formError(form, L("Swimmers must be 5 years or older. Write the age in years.", "সাঁতারুর বয়স অন্তত ৫ বছর হতে হবে। বয়স বছরে লিখুন।"));
+    if (!/^[6-9]\d{9}$/.test(phone)) return formError(form, L("Write a 10-digit mobile number.", "১০ সংখ্যার মোবাইল নম্বর লিখুন।"));
+    if (!f.level) return formError(form, L("Choose how comfortable the swimmer is in water.", "সাঁতারু জলে কতটা স্বচ্ছন্দ বেছে নিন।"));
+    TR.saving = true;
+    try {
+      if (!user) {
+        const prov = new F.GoogleAuthProvider(); prov.setCustomParameters({ prompt: "select_account" });
+        await busy(btn, L("Opening Google…", "গুগল খুলছে…"), () => F.signInWithPopup(auth, prov));
+        user = auth.currentUser;
+      }
+      const ref = F.doc(db, "trials", user.uid);
+      const prior = await F.getDoc(ref).then((d) => (d.exists() ? d.data() : null)).catch(() => null);
+      const data = { name: String(f.name).trim().slice(0, 80), age, phone, batch: pick, day, level: f.level, note: String(f.note || "").trim().slice(0, 300), email: String(user.email || "").toLowerCase().slice(0, 120), lang: LANG() };
+      await busy(btn, L("Booking…", "বুক হচ্ছে…"), async () => {
+        if (prior && prior.status === "requested") await F.updateDoc(ref, Object.assign({}, data, { updatedAt: F.serverTimestamp() }));
+        else if (prior) throw new Error(L("You already have a trial booking. Cancel it first to book another.", "আপনার একটা ট্রায়াল বুকিং আগে থেকেই আছে। নতুন বুক করতে আগেরটা বাতিল করুন।"));
+        else await F.setDoc(ref, Object.assign({}, data, { status: "requested", createdAt: F.serverTimestamp(), updatedAt: F.serverTimestamp() }));
+      });
+      TR.saving = false; TR.form = null; TR.view = "view";
+      toast(L("Trial class booked. The office will confirm on WhatsApp.", "ট্রায়াল ক্লাস বুক হয়েছে। অফিস হোয়াটসঅ্যাপে নিশ্চিত করবে।"));
+      await trialPage();
+      root.scrollIntoView({ block: "start", behavior: "smooth" });
+    } catch (er) {
+      TR.saving = false;
+      const c = String(er.code || "");
+      if (/popup-closed|cancelled-popup/.test(c)) return;
+      if (/operation-not-supported|web-storage-unsupported|popup-blocked|internal-error|disallowed/.test(c) || inAppBrowser()) { const o = $("#openOut"); if (o) { o.innerHTML = openOutsideHtml(); wireOpenOutside(o); } }
+      formError(form, errText(er));
+    }
   };
 }
 

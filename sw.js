@@ -1,9 +1,9 @@
 // Dreamer Swimming Foundation — service worker
 // Network first: visitors always get the latest version when online; the cached copy is used only offline.
 // Never touches Firebase or other sites: student data is not cached.
-const CACHE = "dsf-v31";
+const CACHE = "dsf-v32";
 const CORE = ["./", "index.html", "notices.html", "admission.html", "privacy.html", "style.css", "script.js", "config.js",
-  "assets/dsf-logo.png", "assets/icon-192.png", "offline.html"];
+  "assets/dsf-logo.png", "assets/icon-192.png", "offline.html", "i18n.js"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(CORE)).then(() => self.skipWaiting()));

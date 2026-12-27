@@ -556,3 +556,58 @@ if ("serviceWorker" in navigator && window.isSecureContext) {
     });
   });
 })();
+
+// ---------- v4.0 install as an app: a real Install button where the browser offers it (Android, desktop Chrome/Edge),
+// and the two-step how-to on iPhone/iPad Safari. Hidden once installed or when opened from the home screen.
+(function () {
+  var standalone = (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || window.navigator.standalone === true;
+  var spot = document.querySelector(".footer-brand");
+  if (standalone || !spot) return;
+  var ua = navigator.userAgent || "";
+  var ios = /iPhone|iPad|iPod/.test(ua) && /Safari\//.test(ua) && !/CriOS|FxiOS|EdgiOS/.test(ua);
+  var box = null, prompt = null;
+  function make(html) {
+    if (box) box.remove();
+    box = document.createElement("div"); box.className = "install-app"; box.innerHTML = html;
+    spot.appendChild(box);
+    return box;
+  }
+  window.addEventListener("beforeinstallprompt", function (e) {
+    e.preventDefault(); prompt = e;
+    var b = make('<button type="button" class="btn btn-glass btn-sm install-btn"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 3v12m0 0l-5-5m5 5l5-5M5 21h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Install app</span></button><p class="install-note">Notices, ID card and attendance in one tap.</p>');
+    b.querySelector("button").addEventListener("click", function () {
+      if (!prompt) return;
+      prompt.prompt();
+      prompt.userChoice.then(function () { prompt = null; if (box) box.remove(); }).catch(function () {});
+    });
+  });
+  window.addEventListener("appinstalled", function () { prompt = null; if (box) box.remove(); });
+  if (ios) make('<p class="install-note"><b>Install on iPhone:</b> tap the Share button, then Add to Home Screen.</p>');
+})();
+
+// ---------- v4.0 home: free places next to each batch time (counts published by the office; never names)
+(function () {
+  var rows = document.querySelectorAll(".b-row[data-start][data-sess]");
+  var C = window.DSF || {}, fb = C.firebase || {};
+  if (!rows.length || !C.portalReady || !fb.projectId || !fb.apiKey || !window.fetch) return;
+  var url = "https://firestore.googleapis.com/v1/projects/" + encodeURIComponent(fb.projectId) + "/databases/(default)/documents/public/seats?key=" + encodeURIComponent(fb.apiKey);
+  function num(v) { return v ? +(v.integerValue != null ? v.integerValue : v.doubleValue || 0) : 0; }
+  fetch(url, { credentials: "omit" }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+    if (!j || !j.fields || !j.fields.list) return;
+    if (j.fields.open && j.fields.open.booleanValue === false) return;
+    var list = ((j.fields.list.arrayValue || {}).values || []).map(function (v) {
+      var f = (v.mapValue || {}).fields || {};
+      return { name: f.name && f.name.stringValue, cap: num(f.cap), taken: num(f.taken) };
+    });
+    Array.prototype.forEach.call(rows, function (r) {
+      var b = list.filter(function (x) { return x.name === r.dataset.sess + " " + r.dataset.start; })[0];
+      if (!b || !b.cap) return;
+      var free = Math.max(0, b.cap - b.taken);
+      var tag = document.createElement(free ? "a" : "span");
+      tag.className = "b-seats" + (free ? (free <= 3 ? " low" : "") : " full");
+      if (free) { tag.href = "trial"; }
+      tag.textContent = free ? free + (free === 1 ? " place left" : " places left") : "Full";
+      r.appendChild(tag);
+    });
+  }).catch(function () { /* the timings still show without the counts */ });
+})();

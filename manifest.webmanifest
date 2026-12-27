@@ -2,19 +2,50 @@
   "name": "Dreamer Swimming Foundation",
   "short_name": "DSF",
   "description": "Swimming, first aid and lifeguard training in Barasat. Student portal, attendance and notices.",
+  "lang": "en-IN",
+  "categories": [
+    "sports",
+    "education"
+  ],
   "start_url": "./student",
   "scope": "./",
   "display": "standalone",
   "background_color": "#04222E",
   "theme_color": "#04222E",
   "icons": [
-    { "src": "assets/icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "assets/icon-512.png", "sizes": "512x512", "type": "image/png" },
-    { "src": "assets/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    {
+      "src": "assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "assets/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
   ],
   "shortcuts": [
-    { "name": "Student portal", "url": "./student" },
-    { "name": "Notice Board", "url": "./notices" },
-    { "name": "Batch timings", "url": "./#schedule" }
+    {
+      "name": "Student portal",
+      "url": "./student"
+    },
+    {
+      "name": "Book a trial class",
+      "url": "./trial"
+    },
+    {
+      "name": "Notice Board",
+      "url": "./notices"
+    },
+    {
+      "name": "Batch timings",
+      "url": "./#schedule"
+    }
   ]
 }
