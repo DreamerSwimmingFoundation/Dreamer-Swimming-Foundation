@@ -1633,7 +1633,7 @@ body:has(#app[data-portal="admin"]) .action-bar{ display:none; }
 .nav.scrolled .lang-toggle{ color:var(--ink); background:transparent; border-color:rgba(6,34,43,0.18); }
 .nav.scrolled .lang-toggle:hover{ border-color:var(--ink); }
 .lt-bar{ display:none; margin-left:auto; margin-right:6px; padding:6px 11px; min-height:36px; }
-@media (max-width:760px){ .lt-bar{ display:inline-flex; } }
+@media (max-width:1023px){ .lt-bar{ display:inline-flex; } }   /* tablets and phones use the menu button, so the switch sits next to it */
 .lt-float{ position:fixed; right:14px; top:14px; z-index:120; color:var(--ink); background:#fff; border-color:rgba(6,34,43,0.18); }
 .only-bn{ display:none; }
 html.lang-bn .only-bn{ display:block; }
@@ -1700,7 +1700,7 @@ html.lang-bn .next-skill .hint{ text-transform:none; letter-spacing:0; }
 .trial-step h3{ display:flex; align-items:center; gap:10px; margin-bottom:6px; }
 .step-no{ display:inline-grid; place-items:center; width:30px; height:30px; border-radius:50%; background:var(--abyss); color:#fff; font:700 0.9rem var(--font-mono); flex:none; }
 .seat-grid{ display:grid; grid-template-columns:repeat(auto-fill, minmax(180px, 1fr)); gap:12px; margin-top:12px; }
-.seat-card{ display:grid; gap:8px; text-align:left; padding:14px 16px; border-radius:16px; background:#fff; border:1.5px solid rgba(6,34,43,0.12); color:var(--ink); font:inherit; cursor:pointer; min-height:92px;
+.seat-card{ display:grid; gap:8px; text-align:left; padding:14px 16px; border-radius:16px; background:#fff; border:1.5px solid rgba(6,34,43,0.12); color:var(--ink); font:inherit; cursor:pointer;
   transition:border-color .2s ease, box-shadow .2s ease, transform .2s ease; }
 .seat-card:hover:not(:disabled){ border-color:var(--reef); transform:translateY(-2px); box-shadow:0 10px 24px -16px rgba(6,34,43,0.35); }
 .seat-card:focus-visible{ outline:3px solid var(--lagoon); outline-offset:2px; }
@@ -1741,3 +1741,13 @@ a.b-seats:hover{ background:#fff; }
 .b-seats.full{ background:rgba(255,255,255,0.12); color:rgba(255,255,255,0.7); }
 html.lang-bn .b-row[data-tag="now"]::after{ content:"এখন পুলে"; letter-spacing:0; }
 html.lang-bn .b-row[data-tag="next"]::after{ content:"আজকের পরের ব্যাচ"; letter-spacing:0; }
+
+/* v4.0.1 — desktop header: the language switch must not push the links into the name */
+@media (min-width:1024px){
+  .lt-nav{ min-height:34px; padding:6px 11px; font-size:0.78rem; gap:5px; }
+  .lt-nav svg{ width:14px; height:14px; }
+  .nav .brand-name{ font-size:clamp(0.82rem, 0.3rem + 0.85vw, 1.08rem); }
+}
+@media (min-width:1024px){ .nav-links{ gap:11px; } .nav-inner{ gap:16px; } }
+@media (min-width:1024px) and (max-width:1240px){ .nav .brand-name{ font-size:0.9rem; } .lt-nav svg{ display:none; } }
+.seat-card:has(.seat-bar){ min-height:92px; }
