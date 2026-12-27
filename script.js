@@ -2731,3 +2731,127 @@ if ("serviceWorker" in navigator && window.isSecureContext) {
     io2.observe(el);
   });
 })();
+
+// ---------- v7 home sections: gallery, coaches, achievements (from config.js), social links on every page
+// Each section stays hidden until config.js has a line for it. ?preview=1 shows marked sample cards to check the layout.
+(function () {
+  var preview = /[?&]preview=1\b/.test(location.search);
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function localSrc(s) { s = String(s || ""); return /^gallery\/[\w.\-\/ ]+\.(jpe?g|png|webp|avif|gif|mp4|webm)$/i.test(s) && s.indexOf("..") === -1 ? s : ""; }
+  function list(name) { var a = window[name]; return Array.isArray(a) ? a.filter(Boolean) : []; }
+  function sampleTag(card) { card.classList.add("is-sample"); card.appendChild(el("span", "sample-tag", "Sample — replace in config.js")); }
+  function showSection(id) {
+    var s = document.getElementById(id); if (!s) return;
+    s.hidden = false;
+    document.querySelectorAll('[data-show-with="' + id + '"]').forEach(function (a) { a.hidden = false; });
+  }
+  function initials(name) { return String(name || "?").trim().split(/\s+/).slice(0, 2).map(function (w) { return w.charAt(0).toUpperCase(); }).join(""); }
+
+  // ----- Gallery + lightbox
+  var gGrid = document.getElementById("galleryGrid");
+  if (gGrid) {
+    var items = list("GALLERY").map(function (g) { return { src: localSrc(g.src), poster: localSrc(g.poster), caption: String(g.caption || "") }; }).filter(function (g) { return g.src; });
+    var samples = !items.length && preview;
+    if (samples) items = [1, 2, 3, 4, 5, 6].map(function (n) { return { src: "", caption: "Photo or video " + n }; });
+    if (items.length) {
+      var lb = document.getElementById("lightbox"), lbMedia = document.getElementById("lbMedia"), lbCap = document.getElementById("lbCap");
+      var open = function (g) {
+        if (!lb || !g.src || typeof lb.showModal !== "function") return;
+        lbMedia.textContent = "";
+        var m;
+        if (/\.(mp4|webm)$/i.test(g.src)) { m = el("video"); m.controls = true; m.autoplay = true; m.playsInline = true; if (g.poster) m.poster = g.poster; }
+        else { m = el("img"); m.alt = g.caption || "Photo from Dreamer Swimming Foundation"; }
+        m.src = g.src; lbMedia.appendChild(m); lbCap.textContent = g.caption; lb.showModal();
+      };
+      if (lb) {
+        document.getElementById("lbClose").addEventListener("click", function () { lb.close(); });
+        lb.addEventListener("click", function (e) { if (e.target === lb) lb.close(); });
+        lb.addEventListener("close", function () { lbMedia.textContent = ""; });
+      }
+      items.forEach(function (g, i) {
+        var b = el("button", "g-tile" + (i === 0 && items.length > 4 ? " g-wide" : "")); b.type = "button";
+        if (!g.src) { b.appendChild(el("span", "g-ph", g.caption)); sampleTag(b); b.disabled = true; }
+        else if (/\.(mp4|webm)$/i.test(g.src)) {
+          if (g.poster) { var pi = el("img"); pi.src = g.poster; pi.alt = ""; pi.loading = "lazy"; b.appendChild(pi); } else b.appendChild(el("span", "g-ph", "Video"));
+          b.appendChild(el("span", "g-play")); b.setAttribute("aria-label", "Play video" + (g.caption ? ": " + g.caption : ""));
+        } else { var im = el("img"); im.src = g.src; im.alt = g.caption || "Photo from Dreamer Swimming Foundation"; im.loading = "lazy"; im.decoding = "async"; b.appendChild(im); }
+        if (g.caption && g.src) b.appendChild(el("span", "g-cap", g.caption));
+        if (g.src) b.addEventListener("click", function () { open(g); });
+        gGrid.appendChild(b);
+      });
+      showSection("gallery");
+    }
+  }
+
+  // ----- Coaches
+  var cGrid = document.getElementById("coachGrid");
+  if (cGrid) {
+    var coaches = list("COACHES").filter(function (c) { return c.name; });
+    var cs = !coaches.length && preview;
+    if (cs) coaches = [{ name: "Coach name", role: "Role, e.g. Head Coach", years: "", certs: ["Certificate", "Certificate"] }, { name: "Coach name", role: "Role", years: "", certs: ["Certificate"] }, { name: "Coach name", role: "Role", years: "", certs: ["Certificate"] }];
+    coaches.forEach(function (c) {
+      var card = el("article", "coach-card"), ph = localSrc(c.photo);
+      var pic = el("div", "coach-photo");
+      if (ph) { var im = el("img"); im.src = ph; im.alt = "Photo of " + c.name; im.loading = "lazy"; pic.appendChild(im); } else pic.appendChild(el("span", "coach-ini", cs ? "?" : initials(c.name)));
+      card.appendChild(pic);
+      var body = el("div", "coach-body");
+      body.appendChild(el("h3", "", c.name));
+      if (c.role) body.appendChild(el("p", "coach-role", c.role));
+      var y = parseInt(c.years, 10);
+      if (y > 0) body.appendChild(el("p", "coach-years", y + (y === 1 ? " year" : " years") + " coaching"));
+      var certs = Array.isArray(c.certs) ? c.certs.filter(Boolean) : [];
+      if (certs.length) { var ul = el("ul", "coach-certs"); certs.forEach(function (t) { ul.appendChild(el("li", "", t)); }); body.appendChild(ul); }
+      card.appendChild(body);
+      if (cs) sampleTag(card);
+      cGrid.appendChild(card);
+    });
+    if (coaches.length) showSection("coaches");
+  }
+
+  // ----- Achievements
+  var aGrid = document.getElementById("achieveGrid");
+  if (aGrid) {
+    var wins = list("ACHIEVEMENTS").filter(function (a) { return a.title; });
+    var as = !wins.length && preview;
+    if (as) wins = [{ title: "Result or medal", detail: "Competition name and event", year: "Year" }, { title: "Result or medal", detail: "Competition name and event", year: "Year" }, { title: "Swimmer milestone", detail: "What the swimmer achieved", year: "Year" }];
+    wins.forEach(function (a) {
+      var card = el("article", "achieve-card"), ph = localSrc(a.photo);
+      if (ph) { var im = el("img", "achieve-photo"); im.src = ph; im.alt = a.title; im.loading = "lazy"; card.appendChild(im); }
+      var body = el("div", "achieve-body");
+      if (a.year) body.appendChild(el("span", "achieve-year", String(a.year)));
+      body.appendChild(el("h3", "", a.title));
+      if (a.detail) body.appendChild(el("p", "", a.detail));
+      card.appendChild(body);
+      if (as) sampleTag(card);
+      aGrid.appendChild(card);
+    });
+    if (wins.length) showSection("achievements");
+  }
+
+  // ----- Written reviews: sample cards in preview only (real ones come from assets/reviews.json)
+  var gr = document.getElementById("gReviews");
+  if (gr && preview) setTimeout(function () {
+    if (!gr.hidden) return;
+    [1, 2, 3].forEach(function () { var f = el("figure", "g-review"); f.appendChild(el("blockquote", "", "A real Google review appears here once it is added in the Staff portal: Settings → Google reviews.")); sampleTag(f); gr.appendChild(f); });
+    gr.hidden = false;
+  }, 1500);
+
+  // ----- Instagram / YouTube next to Facebook, on every page
+  var S = (window.DSF || {}).social || {};
+  var ICON = {
+    instagram: '<svg viewBox="0 0 24 24" aria-hidden="true" width="16" height="16"><path fill="currentColor" d="M12 7.3a4.7 4.7 0 1 0 0 9.4 4.7 4.7 0 0 0 0-9.4Zm0 7.7a3 3 0 1 1 0-6 3 3 0 0 1 0 6Zm6-7.9a1.1 1.1 0 1 1-2.2 0 1.1 1.1 0 0 1 2.2 0ZM12 4.6c2.4 0 2.7 0 3.6.1 2.4.1 3.6 1.3 3.7 3.7.1.9.1 1.2.1 3.6s0 2.7-.1 3.6c-.1 2.4-1.3 3.6-3.7 3.7-.9.1-1.2.1-3.6.1s-2.7 0-3.6-.1c-2.4-.1-3.6-1.3-3.7-3.7-.1-.9-.1-1.2-.1-3.6s0-2.7.1-3.6c.1-2.4 1.3-3.6 3.7-3.7.9-.1 1.2-.1 3.6-.1ZM12 3c-2.4 0-2.8 0-3.7.1C5 3.2 3.2 5 3.1 8.3 3 9.2 3 9.6 3 12s0 2.8.1 3.7c.1 3.3 1.9 5.1 5.2 5.2.9.1 1.3.1 3.7.1s2.8 0 3.7-.1c3.3-.1 5.1-1.9 5.2-5.2.1-.9.1-1.3.1-3.7s0-2.8-.1-3.7C20.8 5 19 3.2 15.7 3.1 14.8 3 14.4 3 12 3Z"/></svg>',
+    youtube: '<svg viewBox="0 0 24 24" aria-hidden="true" width="16" height="16"><path fill="currentColor" d="M21.6 7.2a2.5 2.5 0 0 0-1.8-1.8C18.2 5 12 5 12 5s-6.2 0-7.8.4a2.5 2.5 0 0 0-1.8 1.8C2 8.8 2 12 2 12s0 3.2.4 4.8a2.5 2.5 0 0 0 1.8 1.8c1.6.4 7.8.4 7.8.4s6.2 0 7.8-.4a2.5 2.5 0 0 0 1.8-1.8c.4-1.6.4-4.8.4-4.8s0-3.2-.4-4.8ZM10 15V9l5.2 3L10 15Z"/></svg>'
+  };
+  var OK = { instagram: /^https:\/\/(www\.)?instagram\.com\/[\w.\-\/?=&%]+$/i, youtube: /^https:\/\/(www\.|m\.)?(youtube\.com|youtu\.be)\/[\w.@\-\/?=&%]+$/i };
+  var NAME = { instagram: "Instagram", youtube: "YouTube" };
+  document.querySelectorAll(".footer-social").forEach(function (fb) {
+    var after = fb;
+    ["instagram", "youtube"].forEach(function (k) {
+      var u = String(S[k] || "").trim(); if (!OK[k].test(u)) return;
+      var a = document.createElement("a"); a.className = "footer-social"; a.href = u; a.target = "_blank"; a.rel = "noopener";
+      a.setAttribute("aria-label", "Dreamer Swimming Foundation on " + NAME[k]);
+      a.innerHTML = ICON[k] + " " + NAME[k];
+      after.insertAdjacentElement("afterend", a); after = a;
+    });
+  });
+})();
