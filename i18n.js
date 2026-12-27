@@ -63,7 +63,11 @@
   function skipEl(el) {
     if (SKIP[el.nodeName] || SKIP[el.tagName]) return true;
     if (el.getAttribute("translate") === "no" || el.hasAttribute("data-i18n-skip")) return true;
-    if (el.id === "app" && !el.hasAttribute("data-i18n-ok")) return true;   // portal screens: English UI, real records
+    if ((el.id === "app" || el.tagName === "DIALOG" || (el.classList && el.classList.contains("toast"))) && !el.hasAttribute("data-i18n-ok")) return true;   // portal screens and pop-ups: English UI, real records
+    return false;
+  }
+  function insideSkipped(n) {
+    for (var q = n; q && q !== document.body && q.nodeType === 1; q = q.parentNode) if (skipEl(q)) return true;
     return false;
   }
   function doText(n) {
@@ -143,11 +147,10 @@
         for (var i = 0; i < list.length; i++) {
           var m = list[i];
           if (m.type === "characterData") { if (m.target.data !== m.target.__bn) walk(m.target); }
-          else if (m.type === "attributes") { if (m.target.nodeType === 1 && !skipEl(m.target)) doAttrs(m.target); }
+          else if (m.type === "attributes") { if (m.target.nodeType === 1 && !insideSkipped(m.target)) doAttrs(m.target); }
           else for (var j = 0; j < m.addedNodes.length; j++) {
-            var a = m.addedNodes[j], p = a.parentNode, skip = false;
-            for (var q = p; q && q !== document.body; q = q.parentNode) if (q.nodeType === 1 && skipEl(q)) { skip = true; break; }
-            if (!skip) walk(a);
+            var a = m.addedNodes[j];
+            if (!insideSkipped(a.parentNode)) walk(a);
           }
         }
       } finally { observer.takeRecords(); busy = false; }

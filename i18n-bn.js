@@ -99,7 +99,6 @@ DSF_I18N_BN({
     "Apply online": "অনলাইনে ভর্তি",
     "Get directions": "রাস্তা দেখুন",
     "Google rating": "গুগল রেটিং",
-    "284 reviews": "২৮৪টি রিভিউ",
     "days a week": "দিন সপ্তাহে",
     "Tue – Sun": "মঙ্গল – রবি",
     "batches a day": "ব্যাচ রোজ",
@@ -212,8 +211,6 @@ DSF_I18N_BN({
     "Achievements": "সাফল্য",
     "Our swimmers, on the podium.": "আমাদের সাঁতারুরা, পুরস্কারের মঞ্চে।",
     "Results and milestones from Dreamer swimmers.": "ড্রিমারের সাঁতারুদের ফলাফল আর মাইলফলক।",
-    "Rated 4.9 out of 5 on Google": "গুগলে ৫-এর মধ্যে ৪.৯ রেটিং",
-    "Based on 284 reviews from swimmers and parents in Barasat.": "বারাসাতের সাঁতারু ও অভিভাবকদের ২৮৪টি রিভিউর ভিত্তিতে।",
     "Read reviews on Google": "গুগলে রিভিউ পড়ুন",
     "Common questions.": "সাধারণ প্রশ্ন।",
     "Can't find your answer? Message us on WhatsApp and we will reply directly.": "উত্তর পাচ্ছেন না? হোয়াটসঅ্যাপে মেসেজ করুন, আমরা সরাসরি উত্তর দেব।",
@@ -416,9 +413,6 @@ DSF_I18N_BN({
   rich: {
     "Install on iPhone: tap the Share button, then Add to Home Screen.": "<b>আইফোনে ইনস্টল:</b> শেয়ার বোতামে ট্যাপ করে Add to Home Screen বাছুন।",
     "Learn to swim. Lose the fear. Fall in love with water.": 'সাঁতার শিখুন।<br> জলের ভয় কাটান।<br> <span class="accent-text">জলকে ভালোবাসুন।</span>',
-    "Google rating284 reviews": "গুগল রেটিং<br>২৮৪টি রিভিউ",
-    "days a weekTue – Sun": "দিন সপ্তাহে<br>মঙ্গল – রবি",
-    "batches a day40 minutes each": "ব্যাচ রোজ<br>প্রতিটি ৪০ মিনিট",
     "Read more: Swimming classes in Barasat · Kids swimming lessons · Adult swimming · Competitive swimming · Lifeguard & first aid": 'আরও পড়ুন: <a href="swimming-classes-barasat">বারাসাতে সাঁতার ক্লাস</a> · <a href="kids-swimming-lessons">ছোটদের সাঁতার</a> · <a href="adult-swimming-lessons">বড়দের সাঁতার</a> · <a href="competitive-swimming">প্রতিযোগিতার সাঁতার</a> · <a href="lifeguard-first-aid-training">লাইফগার্ড ও ফার্স্ট এইড</a>',
     "Apply for Novice →": 'নোভিসে ভর্তি হন <span aria-hidden="true">→</span>',
     "Apply for Semi-Advance →": 'সেমি-অ্যাডভান্সে ভর্তি হন <span aria-hidden="true">→</span>',
@@ -458,6 +452,11 @@ DSF_I18N_BN({
   // text that scripts build on the fly (live pool status on the home page, counts)
   patterns: [
     [/^Report by (.+)$/, function (m, t) { return t + "-এর মধ্যে আসুন"; }],
+    // Google rating and review count change every morning (reviews.yml), so they are matched by pattern
+    [/^([\d,]+) reviews$/, function (m, n) { return n + "টি রিভিউ"; }],
+    [/^Rated ([\d.]+) out of 5 on Google$/, function (m, r) { return "গুগলে ৫-এর মধ্যে " + r + " রেটিং"; }],
+    [/^Based on ([\d,]+) reviews from swimmers and parents in Barasat\.$/, function (m, n) { return "বারাসাতের সাঁতারু ও অভিভাবকদের " + n + "টি রিভিউর ভিত্তিতে।"; }],
+    [/^([\d.]+) out of 5 stars$/, function (m, r) { return "৫-এর মধ্যে " + r + " স্টার"; }],
     [/^(\d+) batches$/, function (m, n) { return n + "টি ব্যাচ"; }],
     [/^In the pool now: (morning|evening|night) (.+?) batch, until (.+)$/, function (m, s, a, b) { return "এখন পুলে: " + SESS[s] + " " + a + "-এর ব্যাচ, " + b + " পর্যন্ত"; }],
     [/^Reporting now for the (.+) batch$/, function (m, a) { return a + "-এর ব্যাচের রিপোর্টিং চলছে"; }],
