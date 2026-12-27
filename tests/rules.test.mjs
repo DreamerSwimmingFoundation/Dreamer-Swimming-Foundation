@@ -306,8 +306,50 @@ await t("…but not for a future day", () => { const tm = istDay(new Date(Date.n
 await t("trainers can't mark themselves by hand", () => assertFails(setDoc(doc(TRN(), "staff_attendance/coach@gmail.com_" + YEST + "x"), { mail: "coach@gmail.com", name: "Coach", day: YEST, at: serverTimestamp(), method: "manual", markedBy: "coach@gmail.com" })));
 await t("admin can read all trainer attendance", () => assertSucceeds(getDocs(collection(ADM(), "staff_attendance"))));
 
-await t("the portal can see that the current rules are published", () => assertSucceeds(getDoc(doc(ADM(), "rulescheck/v3-5"))));
-await t("an old rules version check is refused", () => assertFails(getDoc(doc(ADM(), "rulescheck/v3-3"))));
+// ---------- v4.0: swimming progress (skills) ----------
+const SK = (o = {}) => Object.assign({ done: { "nv-face": TODAY, "nv-breath": TODAY }, by: "coach@gmail.com", at: serverTimestamp() }, o);
+await t("a trainer ticks a student's skills", () => assertSucceeds(setDoc(doc(TRN(), "skills/stu1"), SK())));
+await t("…and the student can see their progress", () => assertSucceeds(getDoc(doc(STU(), "skills/stu1"))));
+await t("another student can't see it", () => assertFails(getDoc(doc(X(), "skills/stu1"))));
+await t("a student can't tick their own skills", () => assertFails(setDoc(doc(STU(), "skills/stu1"), SK({ by: "kid@gmail.com" }))));
+await t("skills must be signed by the staff member who saves them", () => assertFails(setDoc(doc(TRN(), "skills/stu1"), SK({ by: "admin@gmail.com" }))));
+await t("skills can't carry other fields", () => assertFails(setDoc(doc(TRN(), "skills/stu1"), SK({ phone: "9830012345" }))));
+await t("skills can only be saved for a real student", () => assertFails(setDoc(doc(ADM(), "skills/nobody"), SK({ by: "admin@gmail.com" }))));
+await t("staff can list everyone's progress", () => assertSucceeds(getDocs(collection(TRN(), "skills"))));
+await t("trainers can't delete progress", () => assertFails(deleteDoc(doc(TRN(), "skills/stu1"))));
+await t("admin can delete progress (erasing a student)", () => assertSucceeds(deleteDoc(doc(ADM(), "skills/stu1"))));
+
+// ---------- v4.0: free places and trial class bookings ----------
+const TRIAL = (o = {}) => Object.assign({ name: "Rohan Sen", age: 9, phone: "9830012399", batch: "Morning 6:00 AM", day: TODAY, level: "new", note: "", email: "x@gmail.com", lang: "bn",
+  status: "requested", createdAt: serverTimestamp(), updatedAt: serverTimestamp() }, o);
+await t("anyone can read the free places", () => assertSucceeds(getDoc(doc(ANON(), "public/seats"))));
+await t("admin publishes free places", () => assertSucceeds(setDoc(doc(ADM(), "public/seats"), { list: [{ name: "Morning 6:00 AM", cap: 20, taken: 12 }], open: true, updatedAt: serverTimestamp() })));
+await t("trainers can't publish free places", () => assertFails(setDoc(doc(TRN(), "public/seats"), { list: [], open: true, updatedAt: serverTimestamp() })));
+await t("free places can't carry names", () => assertFails(setDoc(doc(ADM(), "public/seats"), { list: [], open: true, names: ["AARAV"], updatedAt: serverTimestamp() })));
+await t("a signed-in visitor books a trial class", () => assertSucceeds(setDoc(doc(X(), "trials/x"), TRIAL())));
+await t("…and can read their own booking", () => assertSucceeds(getDoc(doc(X(), "trials/x"))));
+await t("nobody else can read a booking", () => assertFails(getDoc(doc(STU(), "trials/x"))));
+await t("trainers can't read bookings (phone numbers)", () => assertFails(getDoc(doc(TRN(), "trials/x"))));
+await t("visitors can't book for another account", () => assertFails(setDoc(doc(X(), "trials/someone"), TRIAL())));
+await t("signed-out visitors can't book", () => assertFails(setDoc(doc(ANON(), "trials/anon"), TRIAL())));
+await t("a booking can't start as confirmed", () => assertFails(setDoc(doc(as("y", "y@gmail.com"), "trials/y"), TRIAL({ status: "confirmed" }))));
+await t("a booking needs a valid phone", () => assertFails(setDoc(doc(as("y", "y@gmail.com"), "trials/y"), TRIAL({ phone: "12345" }))));
+await t("a booking needs age 5 or more", () => assertFails(setDoc(doc(as("y", "y@gmail.com"), "trials/y"), TRIAL({ age: 3 }))));
+await t("the visitor can change the date of a request", () => assertSucceeds(updateDoc(doc(X(), "trials/x"), { day: YEST, updatedAt: serverTimestamp() })));
+await t("the visitor can't confirm their own booking", () => assertFails(updateDoc(doc(X(), "trials/x"), { status: "confirmed", updatedAt: serverTimestamp() })));
+await t("admin lists bookings", () => assertSucceeds(getDocs(collection(ADM(), "trials"))));
+await t("admin confirms a booking", () => assertSucceeds(updateDoc(doc(ADM(), "trials/x"), { status: "confirmed", staffNote: "See you at 5:50", by: "admin@gmail.com", updatedAt: serverTimestamp() })));
+await t("admin can't change the visitor's details", () => assertFails(updateDoc(doc(ADM(), "trials/x"), { phone: "9830000000", by: "admin@gmail.com", updatedAt: serverTimestamp() })));
+await t("after confirmation the visitor can't change it", () => assertFails(updateDoc(doc(X(), "trials/x"), { day: TODAY, updatedAt: serverTimestamp() })));
+await t("the visitor can cancel (delete) their booking", () => assertSucceeds(deleteDoc(doc(X(), "trials/x"))));
+await t("bookings are refused while the office has closed them", async () => {
+  await env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), "public/seats"), { list: [], open: false, updatedAt: new Date() }));
+  await assertFails(setDoc(doc(X(), "trials/x"), TRIAL()));
+  await env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), "public/seats"), { list: [], open: true, updatedAt: new Date() }));
+});
+
+await t("the portal can see that the current rules are published", () => assertSucceeds(getDoc(doc(ADM(), "rulescheck/v4-0"))));
+await t("an old rules version check is refused", () => assertFails(getDoc(doc(ADM(), "rulescheck/v3-5"))));
 
 await env.cleanup();
 const fails = results.filter((r) => r[0] === "FAIL");

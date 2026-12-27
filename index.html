@@ -63,6 +63,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,500;12..96,600;12..96,700;12..96,800&family=Inter:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 <script>document.documentElement.className="js"</script>
+<script src="i18n.js"></script>
 </head>
 <body>
 
@@ -132,6 +133,7 @@
       <div class="hero-actions">
         <a class="btn btn-coral" href="tel:+918777292030">Call to enrol — 87772 92030</a>
         <a class="btn btn-glass" href="admission">Apply online</a>
+        <a class="btn btn-glass" href="trial">Book a trial class</a>
         <a class="btn btn-glass" href="https://maps.app.goo.gl/32pV247XxzBk8F5F8" target="_blank" rel="noopener">Get directions</a>
       </div>
     </div>
@@ -325,7 +327,7 @@
       <div class="cta-row gallery-more"><a class="btn btn-outline" href="magazine">More photos in the magazine</a></div>
     </div>
   </section>
-  <dialog class="lightbox" id="lightbox" aria-label="Photo viewer">
+  <dialog class="lightbox" id="lightbox" aria-label="Photo viewer" data-i18n-ok>
     <button type="button" class="lb-close" id="lbClose" aria-label="Close">&times;</button>
     <div class="lb-media" id="lbMedia"></div>
     <p class="lb-cap" id="lbCap"></p>
@@ -517,6 +519,7 @@
     <nav class="footer-col" aria-label="Students">
       <h2>Students</h2>
       <a href="admission">Admission</a>
+      <a href="trial">Book a trial class</a>
       <a href="student" data-login="student">Student portal</a>
       <a href="fees">Pay fees</a>
       <a href="notices">Notice board</a>

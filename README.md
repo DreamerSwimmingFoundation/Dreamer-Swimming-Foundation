@@ -97,6 +97,17 @@ Check these in order:
 
 **Re-publish `firestore.rules` after this update** (Firebase console → Firestore → Rules → paste → Publish). Until then new admission forms, dues and staff profiles are refused by the old rules.
 
+## বাংলা, swimming progress and trial classes (v4.0)
+
+**Re-publish `firestore.rules` after this update** (Firebase console → Firestore → Rules → paste → Publish). Until then the Skills and Trials tabs say so, and nothing new is saved.
+
+- **বাংলা / English** button in the header (next to the menu on phones). The choice is remembered on that device. English text lives in the pages; Bengali is in `i18n-bn.js` (exact English sentence → Bengali). If you change an English sentence, change its line in `i18n-bn.js` too, or that sentence simply stays in English. The Bengali fonts and dictionary load only for people who pick বাংলা. The privacy policy stays in English on purpose.
+- **Student portal → My swimming progress**: the skills of the student's program with ticks and dates, a progress bar and the next skill to work on, plus a **tip of the week** (changes every Monday) and more tips for their level, in English or বাংলা. Skills and tips are in `swim-guide.js`; keep each skill's `id` unchanged, because ticks are saved against it.
+- **Staff portal → Skills** (trainers: their own batches; admins: everyone): tap *Update skills*, tick what the swimmer can do on their own, Save. Saved in `skills/{student}`; students and parents see it at once.
+- **Book a trial class** (`/trial`): shows how many places each batch has left (counts only, never names), the next open days (no Mondays, holidays or Sunday evenings) and a short form. Visitors sign in with Google, so each person holds one booking they can change or cancel. **Staff portal → Trials**: new requests, a WhatsApp confirmation button, status (confirmed, came, didn't come, joined, cancelled) and a switch to pause bookings. Free places are refreshed whenever an admin opens the portal, and every morning by Autopilot, which also deletes bookings 6 months after the trial day.
+- **Install app**: the website footer shows an *Install app* button where the phone offers it (Android, Chrome, Edge) and the Add to Home Screen steps on iPhone.
+- **Faster pages**: the QR library loads only on portal pages, and the logo and share image are smaller.
+
 ## Batches, trainers and going live (v3.4)
 
 - **Batches tab** (admins): every batch time with its student limit (20 by default, change it per batch), the trainers who take it, and its student list. Full batches can't be chosen when approving an admission or moving a student. Students can ask to change batch from the Student portal; requests appear at the top of the Batches tab.
