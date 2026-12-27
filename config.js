@@ -25,7 +25,14 @@ window.DSF = {
   // ---- Student & staff portal ----
   // Keep false until firestore.rules is published in Firebase (README.md, "One-time Firebase setup").
   // While false, the portal pages show "opening soon" and collect no personal data.
-  portalReady: true
+  portalReady: true,
+
+  // ---- Social pages (footer on every page) ----
+  // Paste the full page address to show the icon; leave "" to hide it.
+  social: {
+    instagram: "",   // e.g. "https://www.instagram.com/your_page/"
+    youtube: ""      // e.g. "https://www.youtube.com/@your_channel"
+  }
 };
 
 // Shown on the Notice Board only until admin login is set up.
@@ -38,4 +45,27 @@ window.NOTICES = [
 // category: "Programs", "Competitions" or "Events"
 window.MAGAZINE = [
   // { src: "gallery/relay-2026.jpg", caption: "District relay, October 2026", category: "Competitions" },
+];
+
+// ---------------------------------------------------------------------
+//  HOME PAGE SECTIONS — each section stays hidden until it has a line.
+//  To see the layout with sample cards first, open the home page with ?preview=1
+//  (for example https://dreamerswimmingfoundation.org/?preview=1). Samples never show without it.
+// ---------------------------------------------------------------------
+
+// Gallery: upload photos (JPG/WebP, about 1600px wide) or short MP4 videos into the "gallery" folder, then add a line.
+window.GALLERY = [
+  // { src: "gallery/morning-batch.jpg", caption: "Morning batch, Novice Training" },
+  // { src: "gallery/race-start.mp4", poster: "gallery/race-start.jpg", caption: "Practice race start" },
+];
+
+// Coaches: real name, photo in the "gallery" folder, role, years of coaching and certificates.
+window.COACHES = [
+  // { name: "Coach's full name", photo: "gallery/coach-name.jpg", role: "Head Coach", years: 8,
+  //   certs: ["Certificate name", "Another certificate"] },
+];
+
+// Achievements: competition results, medals and swimmer milestones. photo is optional.
+window.ACHIEVEMENTS = [
+  // { title: "2 gold medals", detail: "District swimming championship, 50m freestyle", year: "2026", photo: "gallery/district-2026.jpg" },
 ];
