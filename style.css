@@ -1620,3 +1620,35 @@ body:has(#app[data-portal="admin"]) .action-bar{ display:none; }
   .lb-close{ top:-44px; right:4px; }
 }
 @media (prefers-reduced-motion: reduce){ .coach-card:hover{ transform:none; } .g-tile:hover img{ transform:none; } }
+
+/* ===== v4.0 — বাংলা / English switch and Bengali typography ===== */
+.lang-toggle{
+  display:inline-flex; align-items:center; gap:6px; min-height:40px; padding:8px 14px; border-radius:999px;
+  font:600 0.86rem/1 var(--font-body); color:#fff; background:rgba(255,255,255,0.08);
+  border:1px solid rgba(255,255,255,0.35); cursor:pointer; transition:background .2s ease, border-color .2s ease, color .2s ease;
+}
+.lang-toggle:hover{ background:rgba(255,255,255,0.16); border-color:#fff; }
+.lang-toggle:focus-visible{ outline:3px solid var(--lagoon); outline-offset:2px; }
+.lang-toggle .lt-label[lang="bn"]{ font-family:'Hind Siliguri','Noto Sans Bengali',var(--font-body); font-size:0.95rem; }
+.nav.scrolled .lang-toggle{ color:var(--ink); background:transparent; border-color:rgba(6,34,43,0.18); }
+.nav.scrolled .lang-toggle:hover{ border-color:var(--ink); }
+.lt-bar{ display:none; margin-left:auto; margin-right:6px; padding:6px 11px; min-height:36px; }
+@media (max-width:760px){ .lt-bar{ display:inline-flex; } }
+.lt-float{ position:fixed; right:14px; top:14px; z-index:120; color:var(--ink); background:#fff; border-color:rgba(6,34,43,0.18); }
+.only-bn{ display:none; }
+html.lang-bn .only-bn{ display:block; }
+html.lang-bn .only-en{ display:none !important; }
+html[data-lang-wait] body{ visibility:hidden; }
+
+/* Bengali needs its own faces, more line height and no tight letter-spacing (it breaks joined letters) */
+html.lang-bn{
+  --font-display:'Hind Siliguri','Noto Sans Bengali','Bricolage Grotesque',sans-serif;
+  --font-body:'Noto Sans Bengali','Hind Siliguri','Inter',-apple-system,sans-serif;
+  --font-mono:'Space Mono','Noto Sans Bengali',monospace;
+}
+html.lang-bn body{ line-height:1.75; }
+html.lang-bn h1, html.lang-bn h2, html.lang-bn h3, html.lang-bn h4,
+html.lang-bn .hero-title, html.lang-bn .section-title, html.lang-bn .page-title, html.lang-bn .brand-name{ letter-spacing:0; line-height:1.3; }
+html.lang-bn .hero-title{ line-height:1.22; }
+html.lang-bn .eyebrow, html.lang-bn .finder-label, html.lang-bn .pathway-end{ letter-spacing:0.02em; text-transform:none; }
+html.lang-bn .btn{ letter-spacing:0; }
