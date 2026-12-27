@@ -1633,7 +1633,7 @@ body:has(#app[data-portal="admin"]) .action-bar{ display:none; }
 .nav.scrolled .lang-toggle{ color:var(--ink); background:transparent; border-color:rgba(6,34,43,0.18); }
 .nav.scrolled .lang-toggle:hover{ border-color:var(--ink); }
 .lt-bar{ display:none; margin-left:auto; margin-right:6px; padding:6px 11px; min-height:36px; }
-@media (max-width:760px){ .lt-bar{ display:inline-flex; } }
+@media (max-width:1023px){ .lt-bar{ display:inline-flex; } }   /* tablets and phones use the menu button, so the switch sits next to it */
 .lt-float{ position:fixed; right:14px; top:14px; z-index:120; color:var(--ink); background:#fff; border-color:rgba(6,34,43,0.18); }
 .only-bn{ display:none; }
 html.lang-bn .only-bn{ display:block; }
@@ -1741,3 +1741,12 @@ a.b-seats:hover{ background:#fff; }
 .b-seats.full{ background:rgba(255,255,255,0.12); color:rgba(255,255,255,0.7); }
 html.lang-bn .b-row[data-tag="now"]::after{ content:"এখন পুলে"; letter-spacing:0; }
 html.lang-bn .b-row[data-tag="next"]::after{ content:"আজকের পরের ব্যাচ"; letter-spacing:0; }
+
+/* v4.0.1 — desktop header: the language switch must not push the links into the name */
+@media (min-width:1024px){
+  .lt-nav{ min-height:34px; padding:6px 11px; font-size:0.78rem; gap:5px; }
+  .lt-nav svg{ width:14px; height:14px; }
+  .nav .brand-name{ font-size:clamp(0.82rem, 0.3rem + 0.85vw, 1.08rem); }
+}
+@media (min-width:1024px){ .nav-links{ gap:11px; } .nav-inner{ gap:16px; } }
+@media (min-width:1024px) and (max-width:1240px){ .nav .brand-name{ font-size:0.9rem; } .lt-nav svg{ display:none; } }

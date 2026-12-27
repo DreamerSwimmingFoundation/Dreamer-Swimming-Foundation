@@ -465,6 +465,8 @@ DSF_I18N_BN({
       return (a === "Done for today" ? "আজকের মতো শেষ" : "আজ বন্ধ (সোমবার)") + " · পরের ব্যাচ " + (DAY[d] || d) + " " + t;
     }],
     [/^Closed today \(holiday\)$/, function () { return "আজ ছুটি, পুল বন্ধ"; }],
+    [/^(.+) starts (\d{2}\/\d{2}\/\d{4})$/, function (m, s, d) { return s + " শুরু হবে " + d + " থেকে"; }],
+    [/^Season break · (.+) has ended · see the notice board for the next session$/, function (m, s) { return "বিরতি · " + s + " শেষ হয়েছে · পরের সেশনের খবর নোটিস বোর্ডে"; }],
     [/^Closed today \((.+)\)$/, function (m, why) { return "আজ বন্ধ (" + why + ")"; }],
     [/^(\d+) free seats?$/, function (m, n) { return n + "টি সিট খালি"; }],
     [/^(\d+) places? left$/, function (m, n) { return n + "টি সিট খালি"; }]

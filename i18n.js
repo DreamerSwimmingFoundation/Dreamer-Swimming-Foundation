@@ -41,7 +41,7 @@
     if (loading) return loading;
     loading = new Promise(function (resolve) {
       var s = document.createElement("script");
-      s.src = BASE + "i18n-bn.js?v=1";
+      s.src = BASE + "i18n-bn.js?v=2";
       s.onload = s.onerror = function () { resolve(); };
       (document.head || root).appendChild(s);
     });
