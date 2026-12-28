@@ -1751,3 +1751,24 @@ html.lang-bn .b-row[data-tag="next"]::after{ content:"আজকের পরে�
 @media (min-width:1024px){ .nav-links{ gap:11px; } .nav-inner{ gap:16px; } }
 @media (min-width:1024px) and (max-width:1240px){ .nav .brand-name{ font-size:0.9rem; } .lt-nav svg{ display:none; } }
 .seat-card:has(.seat-bar){ min-height:92px; }
+
+/* v4.0.2 — phone and tablet header: the name wraps instead of running under the language switch */
+@media (max-width:1023px){
+  .nav .brand{ flex:1 1 auto; min-width:0; }
+  .nav .brand-text{ min-width:0; }
+  .nav .brand-name{ white-space:normal; line-height:1.15; overflow-wrap:break-word; }
+  .lt-bar{ flex:0 0 auto; margin-left:0; }
+  .nav-toggle{ flex:0 0 auto; }
+}
+@media (max-width:480px){
+  .nav-inner{ gap:8px; }
+  .lt-bar{ min-height:34px; padding:5px 10px; font-size:0.8rem; margin-right:2px; }
+  .lt-bar svg{ display:none; }
+  .lt-bar .lt-label[lang="bn"]{ font-size:0.88rem; }
+}
+@media (max-width:360px){
+  .nav .brand-badge{ padding:3px 5px; }
+  .nav .brand-mark{ width:36px; }
+  .nav .brand-name{ font-size:0.66rem; letter-spacing:0; }
+  .lt-bar{ padding:4px 8px; }
+}
