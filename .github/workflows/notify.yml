@@ -21,7 +21,7 @@ jobs:
         id: ready
         run: if [ -n "$FIREBASE_SERVICE_ACCOUNT" ]; then echo "go=yes" >> "$GITHUB_OUTPUT"; else echo "Autopilot is not connected yet (secret FIREBASE_SERVICE_ACCOUNT missing) — nothing to do."; fi
       - if: steps.ready.outputs.go == 'yes'
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
       - if: steps.ready.outputs.go == 'yes'
         uses: actions/setup-node@v7
         with: { node-version: lts/* }
