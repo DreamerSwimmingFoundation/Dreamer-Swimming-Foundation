@@ -23,7 +23,7 @@ jobs:
       - if: steps.ready.outputs.go == 'yes'
         uses: actions/checkout@v5
       - if: steps.ready.outputs.go == 'yes'
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@v7
         with: { node-version: lts/* }
       - if: steps.ready.outputs.go == 'yes'
         run: npm install --no-audit --no-fund --prefix autopilot
