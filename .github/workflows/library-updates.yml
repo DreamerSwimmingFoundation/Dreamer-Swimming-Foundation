@@ -1,0 +1,36 @@
+name: Library updates
+# Monthly: updates jsPDF and the Firebase web SDK within their major version (tools/libcheck.mjs) and opens an issue
+# when a new major version needs a person to check it.
+on:
+  schedule: [{ cron: "17 22 1 * *" }]   # 2nd of every month, 3:47 AM India time
+  workflow_dispatch:
+permissions:
+  contents: write
+  issues: write
+concurrency: library-updates
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: lts/* }
+      - name: Check and update
+        run: node tools/libcheck.mjs
+      - name: Save the update
+        run: |
+          git config user.name "dsf-updates"; git config user.email "updates@users.noreply.github.com"
+          if git diff --quiet; then echo "Nothing changed."; exit 0; fi
+          git add -A -- vendor sw.js '*.html' '*.js'
+          git commit -qm "Library updates: $(node -e 'console.log(require("./libcheck.json").changed.join(", "))')"
+          git push
+      - name: Open issues for big updates
+        env: { GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
+        run: |
+          node -e 'for (const i of require("./libcheck.json").issues) console.log(JSON.stringify(i))' | while read -r line; do
+            title=$(echo "$line" | node -e 'console.log(JSON.parse(require("fs").readFileSync(0,"utf8")).title)')
+            body=$(echo "$line" | node -e 'console.log(JSON.parse(require("fs").readFileSync(0,"utf8")).body)')
+            key=$(echo "$title" | sed 's/ [0-9].*//')
+            if gh issue list --state open --search "in:title \"$key\"" --json number -q '.[0].number' | grep -q .; then echo "Already open: $title"; else gh issue create --title "$title" --body "$body"; fi
+          done

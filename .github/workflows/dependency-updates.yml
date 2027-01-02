@@ -1,0 +1,35 @@
+name: Dependency updates
+# Runs on Dependabot's pull requests: tests them in the Firebase emulator, merges patch/minor updates that pass,
+# and leaves major updates (or anything that fails) open for a person — GitHub emails the owner about those.
+on: pull_request
+permissions:
+  contents: write
+  pull-requests: write
+jobs:
+  test-and-merge:
+    if: github.actor == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - id: meta
+        uses: dependabot/fetch-metadata@v2
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: lts/* }
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 21 }
+      - name: Tests (security rules + Autopilot)
+        run: |
+          npm install --no-audit --no-fund --prefix tests
+          npm install --no-audit --no-fund --prefix autopilot
+          node --check autopilot/run.mjs && node --check tools/reviews.mjs
+          npx -y firebase-tools@15.37.0 emulators:exec --only firestore --project demo-dsf \
+            'node tests/rules.test.mjs && FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 node tests/autopilot.test.mjs'
+      - name: Merge small updates
+        if: steps.meta.outputs.update-type != 'version-update:semver-major'
+        env: { GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}", PR: "${{ github.event.pull_request.html_url }}" }
+        run: gh pr merge "$PR" --squash --delete-branch
+      - name: Leave big updates for a person
+        if: steps.meta.outputs.update-type == 'version-update:semver-major'
+        env: { GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}", PR: "${{ github.event.pull_request.html_url }}" }
+        run: gh pr comment "$PR" --body "Tests passed, but this is a major version update (${{ steps.meta.outputs.dependency-names }}), which can change how things work. Please check it before merging — or ask Claude to review and merge it."

@@ -9,11 +9,12 @@ const FBC = CFG.firebase || {};
 const root = document.getElementById("app");
 const KIND = root ? root.dataset.portal : "";
 
-const APP_VERSION = "4.0.0";
+const APP_VERSION = "4.0.1";
 const RULES_VERSION = "v4-0";   // must match match /rulescheck/{v} in firestore.rules
 // addresses the site used before dreamerswimmingfoundation.org (printed QR posters still point there)
 const OLD_ORIGINS = ["https://raja2025-tech.github.io", "https://dreamerswimmingfoundation.github.io"];
 const CHANGELOG = [
+  ["4.0.1", "Maintenance: newer PDF library (jsPDF 4.2.1, same documents), newer Firebase Admin for the Autopilot, GitHub jobs on the current Node LTS, and automatic updates from now on — small updates are tested and installed by themselves, big ones wait for a check."],
   ["4.0.0", "বাংলা / English switch on the website. Student portal: swimming progress (skills checklist your coach ticks, progress bar, next skill) and a swimming tip of the week, in English or বাংলা. Staff portal: new Skills tab for coaches and a Trials tab for trial-class bookings. New Book a trial page shows free places per batch. Faster pages. Re-publish firestore.rules after this update."],
   ["3.7.0", "Water feel on the website: slow moving waves and rising bubbles in the page headers, a soft water ripple when buttons and cards are tapped, a gentle aqua glow on “Apply now” and sections that fade in as you scroll. All motion switches off for visitors who choose “Reduce motion” on their phone or computer."],
   ["3.6.0", "New designs: staff ID card in the same style as the Membership Card, a more formal certificate (top colour line kept, gold seal, Director signature), the student data report on the official letterhead, and a blank A4 letterhead PDF in Settings → Website."],

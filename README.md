@@ -307,3 +307,10 @@ Public pages work offline from the last visit. Student data is never stored offl
   (that needs a payment gateway and a server).
 - A determined person can fake their phone's location. The rotating QR, which has to be on screen at the pool, is the main protection.
 - Photos are stored as small compressed images (~25 KB) inside Firestore, so no paid Storage plan is needed.
+
+## Automatic updates
+
+- **Node for GitHub jobs** — every workflow uses `node-version: lts/*`, so it moves to each new Node LTS by itself.
+- **Autopilot and test packages** (`autopilot/`, `tests/`) and **GitHub Actions** — Dependabot (`.github/dependabot.yml`) opens update pull requests every week (Actions: monthly). `.github/workflows/dependency-updates.yml` runs the security-rule and Autopilot tests on each one and merges patch/minor updates that pass. Major updates, or anything that fails, stay open and GitHub emails the owner.
+- **Browser libraries** — `.github/workflows/library-updates.yml` (2nd of every month) runs `tools/libcheck.mjs`: jsPDF (`vendor/jspdf.umd.min.js`) and the Firebase web SDK (`firebasejs/<version>` URLs) are updated within their major version (jsPDF smoke-tested first) and the service-worker cache is bumped. A new major version opens a GitHub issue instead, because it needs testing (sign-in, payments, attendance, every PDF).
+- Not covered automatically: `vendor/qrcode.js`, `vendor/jsQR.js` and `firebase-tools` in the test jobs (pinned; update by hand when needed).

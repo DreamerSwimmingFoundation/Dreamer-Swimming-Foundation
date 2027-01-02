@@ -1,0 +1,21 @@
+# Automatic dependency updates. Small (patch/minor) updates are tested and merged by
+# .github/workflows/dependency-updates.yml; big (major) updates stay open as a pull request for a person to check.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /autopilot
+    schedule: { interval: weekly, day: sunday, time: "03:30", timezone: Asia/Kolkata }
+    groups:
+      autopilot-small: { update-types: [minor, patch] }
+    open-pull-requests-limit: 5
+  - package-ecosystem: npm
+    directory: /tests
+    schedule: { interval: weekly, day: sunday, time: "03:40", timezone: Asia/Kolkata }
+    groups:
+      tests-small: { update-types: [minor, patch] }
+    open-pull-requests-limit: 5
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly, time: "03:50", timezone: Asia/Kolkata }
+    groups:
+      actions-small: { update-types: [minor, patch] }

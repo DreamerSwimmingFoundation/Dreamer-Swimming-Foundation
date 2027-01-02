@@ -17,7 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
-        with: { node-version: 22 }
+        with: { node-version: lts/* }
       - run: npm install --no-audit --no-fund --prefix autopilot
       - run: node autopilot/run.mjs
         env:
